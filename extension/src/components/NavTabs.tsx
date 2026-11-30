@@ -9,7 +9,6 @@ import {
   LabReportPanel,
   ListingOverviewPanel,
   SourcesPanel,
-  SpecPolicePanel,
 } from '@/components/StatePanels';
 import { computeAdjustedCostResult } from '@/lib/costAdjustment';
 import { formatInrCurrency } from '@/lib/formatters';
@@ -103,15 +102,21 @@ export function NavTabs() {
     !investigation &&
     !isInProgress;
 
+  const scrollToEvidence = () => {
+    const target = document.getElementById('parakh-evidence-section');
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <Tabs
-      value={activeSection}
+      value={activeSection === 'specs' ? 'overview' : activeSection}
       onValueChange={(value) => setActiveSection(value as NavSection)}
       className="flex flex-1 flex-col min-h-0"
     >
       <TabsList aria-label="Report sections">
         <TabsTrigger value="overview">Overview</TabsTrigger>
-        <TabsTrigger value="specs">{isFoodMode ? 'Label' : 'Specs'}</TabsTrigger>
         {isFoodMode ? (
           <TabsTrigger value="lab" className="gap-1.5">
             Lab Report
@@ -173,7 +178,7 @@ export function NavTabs() {
                 <ListingOverviewPanel
                   investigation={investigation}
                   adjustedCostView={adjustedCostView}
-                  onOpenSpecs={() => setActiveSection('specs')}
+                  onOpenSpecs={scrollToEvidence}
                   onOpenCosts={() => setActiveSection('costs')}
                   onOpenLabReport={() => setActiveSection('lab')}
                 />
@@ -192,33 +197,6 @@ export function NavTabs() {
                 )
               )}
             </>
-          )}
-        </TabsContent>
-
-        <TabsContent value="specs" className="space-y-2.5">
-          {isInProgress ? (
-            <InvestigationProgressPanel
-              investigation={investigation}
-              isFoodMode={isFoodMode}
-            />
-          ) : investigation?.spec_result ? (
-            <SpecPolicePanel
-              specResult={investigation.spec_result}
-              onOpenLabReport={() => setActiveSection('lab')}
-            />
-          ) : (
-            <EmptyPanel
-              title={
-                isFoodMode
-                  ? 'Manufacturer label check'
-                  : 'Specification verification'
-              }
-              message={
-                isFoodMode
-                  ? 'Check this product to compare listing nutrition and pack claims against the official manufacturer label.'
-                  : 'Check a supported product listing to compare marketplace claims against official manufacturer specifications.'
-              }
-            />
           )}
         </TabsContent>
 
@@ -275,14 +253,15 @@ export function NavTabs() {
       </div>
 
       {/* Compact Sticky Footer Action Bar */}
-      <footer className="flex items-center justify-between gap-3 border-t border-[#36393E] bg-[#18191A] px-4 py-3 shrink-0">
+      <footer className="flex items-center justify-between gap-2.5 border-t border-[#36393E] bg-[#18191A] px-3.5 py-2 shrink-0">
         <small className="jv-mono text-[11px] text-[#BAC3CD] truncate">
           {footerMeta}
         </small>
 
         {showFooterCheck ? (
           <Button
-            size="default"
+            size="sm"
+            className="h-8 px-3.5"
             disabled={!locationReady || isInProgress}
             onClick={() => void investigateCurrentProduct(false)}
           >
@@ -290,14 +269,16 @@ export function NavTabs() {
           </Button>
         ) : activeSection === 'compare' ? (
           <Button
-            size="default"
+            size="sm"
+            className="h-8 px-3.5"
             onClick={() => setActiveSection('overview')}
           >
             Back to overview
           </Button>
         ) : (
           <Button
-            size="default"
+            size="sm"
+            className="h-8 px-3.5"
             onClick={() => setActiveSection('compare')}
           >
             Compare products

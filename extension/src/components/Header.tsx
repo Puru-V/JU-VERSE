@@ -24,15 +24,15 @@ export function Header() {
         : 'Checking';
 
   return (
-    <header className="flex items-center justify-between gap-3 border-b border-[#343638] bg-[#18191A] px-4 py-2.5">
+    <header className="flex items-center justify-between gap-2 border-b border-[#343638] bg-[#18191A] px-3.5 py-1.5">
       <div className="flex items-center gap-2 min-w-0">
         <img
           src="/parakh360-logo.svg"
           alt=""
           aria-hidden="true"
-          className="h-7 w-7 shrink-0"
+          className="h-6 w-6 shrink-0"
         />
-        <span className="text-[16px] font-extrabold italic tracking-[-0.03em] leading-none text-[#F4F6F8]">
+        <span className="text-[15px] font-extrabold italic tracking-[-0.03em] leading-none text-[#F4F6F8]">
           PARAKH<span className="text-[#9BC3DD]">360</span>
         </span>
       </div>

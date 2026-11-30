@@ -658,6 +658,16 @@ export function ListingOverviewPanel({
           </div>
         </div>
 
+        {sp && (
+          <div id="parakh-evidence-section" className="scroll-mt-2">
+            <SpecPolicePanel
+              specResult={sp}
+              onOpenLabReport={onOpenLabReport}
+              embedded={true}
+            />
+          </div>
+        )}
+
         {sp?.community_notes && (
           <CommunityNotesCard notes={sp.community_notes} />
         )}
@@ -848,6 +858,16 @@ export function ListingOverviewPanel({
         </div>
       </div>
 
+      {sp && (
+        <div id="parakh-evidence-section" className="scroll-mt-2">
+          <SpecPolicePanel
+            specResult={sp}
+            onOpenLabReport={onOpenLabReport}
+            embedded={true}
+          />
+        </div>
+      )}
+
       {sp?.community_notes && <CommunityNotesCard notes={sp.community_notes} />}
 
       {/* Compact Secondary Highlights / Extracted Specs Disclosure */}
@@ -890,16 +910,18 @@ export function ListingOverviewPanel({
 export function SpecPolicePanel({
   specResult,
   onOpenLabReport,
+  embedded = false,
 }: {
   specResult: SpecPoliceResult;
   onOpenLabReport?: () => void;
+  embedded?: boolean;
 }) {
   const meta = verdictMeta(specResult.verdict);
   const isFood = Boolean(specResult.food_check);
 
   return (
     <div className="space-y-2.5 text-[13px]">
-      {specResult.buyer_alert && (
+      {!embedded && specResult.buyer_alert && (
         <BuyerAlertBanner alert={specResult.buyer_alert} />
       )}
 
@@ -1261,7 +1283,7 @@ export function SpecPolicePanel({
       )}
 
       {/* Lab Evidence Summary (Independent Lab Report — Separate from Label Check) */}
-      {specResult.lab_evidence && (
+      {!embedded && specResult.lab_evidence && (
         <div className="jv-box bg-[#29364B] space-y-2.5 text-[12px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-[#F4F6F8] flex items-center gap-1.5">
@@ -1331,7 +1353,7 @@ export function SpecPolicePanel({
         </div>
       )}
 
-      {specResult.community_notes && (
+      {!embedded && specResult.community_notes && (
         <CommunityNotesCard notes={specResult.community_notes} />
       )}
     </div>

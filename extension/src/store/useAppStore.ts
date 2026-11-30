@@ -269,8 +269,9 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setActiveSection: (section: NavSection) => {
-      set({ activeSection: section });
-      if (section === 'compare') {
+      const normalized: NavSection = section === 'specs' ? 'overview' : section;
+      set({ activeSection: normalized });
+      if (normalized === 'compare') {
         void get().loadRecentInvestigations();
       }
     },
