@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import {
   ApiClientError,
+  createInvestigation,
   fetchSystemStatus,
-  validateProductOnBackend,
-  type ProductValidateResponse,
+  getInvestigation,
+  retryInvestigation,
+  type InvestigationResponse,
   type SystemStatusResponse,
 } from '@/lib/apiClient';
 import {
@@ -14,6 +16,20 @@ import {
 import { parseProductUrl, type UrlParseResult } from '@/lib/urlParser';
 
 export type NavSection = 'overview' | 'specs' | 'costs' | 'compare' | 'sources';
+
+const POLL_INTERVAL_MS = 1000;
+const MAX_POLL_ATTEMPTS = 60;
+
+let pollTimerId: ReturnType<typeof setTimeout> | null = null;
+let pollToken = 0;
+
+function stopPolling() {
+  pollToken += 1;
+  if (pollTimerId !== null) {
+    clearTimeout(pollTimerId);
+    pollTimerId = null;
+  }
+}
 
 interface AppState {
   backendUrl: string;
@@ -29,8 +45,8 @@ interface AppState {
   systemStatus: SystemStatusResponse | null;
   backendError: string | null;
 
-  investigationState: 'idle' | 'loading' | 'validated' | 'error';
-  validationResult: ProductValidateResponse | null;
+  investigation: InvestigationResponse | null;
+  isSubmitting: boolean;
   investigationError: string | null;
 
   init: () => Promise<void>;
@@ -39,114 +55,214 @@ interface AppState {
   setSettingsOpen: (open: boolean) => void;
   updateBackendUrl: (url: string) => Promise<void>;
   checkBackendStatus: () => Promise<void>;
-  investigateCurrentProduct: () => Promise<void>;
+  investigateCurrentProduct: (forceRefresh?: boolean) => Promise<void>;
+  retryCurrentInvestigation: () => Promise<void>;
 }
 
-export const useAppStore = create<AppState>((set, get) => ({
-  backendUrl: DEFAULT_BACKEND_URL,
-  settingsOpen: false,
+export const useAppStore = create<AppState>((set, get) => {
+  const startPolling = (investigationId: string, attempt = 0) => {
+    stopPolling();
+    const token = pollToken;
 
-  activeTabUrl: '',
-  activeTabTitle: '',
-  parsedUrl: parseProductUrl(''),
+    const tick = async (currentAttempt: number) => {
+      if (token !== pollToken) return;
+      if (currentAttempt >= MAX_POLL_ATTEMPTS) {
+        set({
+          investigationError:
+            'Polling timed out waiting for the backend. Click Retry to check again.',
+        });
+        return;
+      }
 
-  activeSection: 'overview',
+      try {
+        const latest = await getInvestigation(get().backendUrl, investigationId);
+        if (token !== pollToken) return;
 
-  backendState: 'idle',
-  systemStatus: null,
-  backendError: null,
+        set({
+          investigation: latest,
+          investigationError:
+            latest.status === 'failed'
+              ? latest.error_message || 'Investigation failed.'
+              : null,
+          backendState: 'online',
+        });
 
-  investigationState: 'idle',
-  validationResult: null,
-  investigationError: null,
+        if (latest.status === 'queued' || latest.status === 'fetching_listing') {
+          pollTimerId = setTimeout(() => {
+            void tick(currentAttempt + 1);
+          }, POLL_INTERVAL_MS);
+        }
+      } catch (err) {
+        if (token !== pollToken) return;
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Lost connection while polling investigation.';
+        set({ investigationError: message });
+      }
+    };
 
-  init: async () => {
-    const savedUrl = await getBackendUrl();
-    set({ backendUrl: savedUrl });
-    await get().checkBackendStatus();
-  },
+    pollTimerId = setTimeout(() => {
+      void tick(attempt);
+    }, POLL_INTERVAL_MS);
+  };
 
-  setActiveTab: (url: string, title = '') => {
-    const prevUrl = get().activeTabUrl;
-    const parsedUrl = parseProductUrl(url);
-    if (prevUrl === url) {
-      set({ activeTabTitle: title, parsedUrl });
-      return;
-    }
-    set({
-      activeTabUrl: url,
-      activeTabTitle: title,
-      parsedUrl,
-      investigationState: 'idle',
-      validationResult: null,
-      investigationError: null,
-    });
-  },
+  return {
+    backendUrl: DEFAULT_BACKEND_URL,
+    settingsOpen: false,
 
-  setActiveSection: (section: NavSection) => set({ activeSection: section }),
-  setSettingsOpen: (open: boolean) => set({ settingsOpen: open }),
+    activeTabUrl: '',
+    activeTabTitle: '',
+    parsedUrl: parseProductUrl(''),
 
-  updateBackendUrl: async (url: string) => {
-    const normalized = await persistBackendUrl(url);
-    set({ backendUrl: normalized, settingsOpen: false });
-    await get().checkBackendStatus();
-  },
+    activeSection: 'overview',
 
-  checkBackendStatus: async () => {
-    const { backendUrl } = get();
-    set({ backendState: 'checking', backendError: null });
-    try {
-      const status = await fetchSystemStatus(backendUrl);
+    backendState: 'idle',
+    systemStatus: null,
+    backendError: null,
+
+    investigation: null,
+    isSubmitting: false,
+    investigationError: null,
+
+    init: async () => {
+      const savedUrl = await getBackendUrl();
+      set({ backendUrl: savedUrl });
+      await get().checkBackendStatus();
+    },
+
+    setActiveTab: (url: string, title = '') => {
+      const prevUrl = get().activeTabUrl;
+      const parsedUrl = parseProductUrl(url);
+      if (prevUrl === url) {
+        set({ activeTabTitle: title, parsedUrl });
+        return;
+      }
+      stopPolling();
       set({
-        backendState: 'online',
-        systemStatus: status,
-        backendError: null,
-      });
-    } catch (err) {
-      const message =
-        err instanceof ApiClientError ? err.message : 'Unable to connect to backend.';
-      set({
-        backendState: 'offline',
-        systemStatus: null,
-        backendError: message,
-      });
-    }
-  },
-
-  investigateCurrentProduct: async () => {
-    const { parsedUrl, backendUrl } = get();
-    if (!parsedUrl.supported) {
-      set({
-        investigationState: 'error',
-        investigationError: parsedUrl.message,
-      });
-      return;
-    }
-
-    set({
-      investigationState: 'loading',
-      validationResult: null,
-      investigationError: null,
-    });
-
-    try {
-      const result = await validateProductOnBackend(backendUrl, parsedUrl.originalUrl);
-      set({
-        investigationState: 'validated',
-        validationResult: result,
+        activeTabUrl: url,
+        activeTabTitle: title,
+        parsedUrl,
+        investigation: null,
+        isSubmitting: false,
         investigationError: null,
-        backendState: 'online',
       });
-    } catch (err) {
-      const message =
-        err instanceof ApiClientError
-          ? err.message
-          : 'Failed to communicate with backend.';
-      set({
-        investigationState: 'error',
-        validationResult: null,
-        investigationError: message,
-      });
-    }
-  },
-}));
+    },
+
+    setActiveSection: (section: NavSection) => set({ activeSection: section }),
+    setSettingsOpen: (open: boolean) => set({ settingsOpen: open }),
+
+    updateBackendUrl: async (url: string) => {
+      const normalized = await persistBackendUrl(url);
+      set({ backendUrl: normalized, settingsOpen: false });
+      await get().checkBackendStatus();
+    },
+
+    checkBackendStatus: async () => {
+      const { backendUrl } = get();
+      set({ backendState: 'checking', backendError: null });
+      try {
+        const status = await fetchSystemStatus(backendUrl);
+        set({
+          backendState: 'online',
+          systemStatus: status,
+          backendError: null,
+        });
+      } catch (err) {
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to connect to backend.';
+        set({
+          backendState: 'offline',
+          systemStatus: null,
+          backendError: message,
+        });
+      }
+    },
+
+    investigateCurrentProduct: async (forceRefresh = false) => {
+      const { parsedUrl, backendUrl, isSubmitting, investigation } = get();
+      if (!parsedUrl.supported) {
+        set({ investigationError: parsedUrl.message });
+        return;
+      }
+      if (isSubmitting) return;
+      if (
+        !forceRefresh &&
+        investigation &&
+        (investigation.status === 'queued' ||
+          investigation.status === 'fetching_listing')
+      ) {
+        return;
+      }
+
+      stopPolling();
+      set({ isSubmitting: true, investigationError: null });
+
+      try {
+        const result = await createInvestigation(
+          backendUrl,
+          parsedUrl.originalUrl,
+          forceRefresh,
+        );
+        set({
+          isSubmitting: false,
+          investigation: result,
+          investigationError:
+            result.status === 'failed'
+              ? result.error_message || 'Investigation failed.'
+              : null,
+          backendState: 'online',
+        });
+
+        if (result.status === 'queued' || result.status === 'fetching_listing') {
+          startPolling(result.id);
+        }
+      } catch (err) {
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Failed to start investigation.';
+        set({
+          isSubmitting: false,
+          investigationError: message,
+        });
+      }
+    },
+
+    retryCurrentInvestigation: async () => {
+      const { investigation, backendUrl, isSubmitting } = get();
+      if (isSubmitting) return;
+      if (!investigation) {
+        await get().investigateCurrentProduct(true);
+        return;
+      }
+
+      stopPolling();
+      set({ isSubmitting: true, investigationError: null });
+
+      try {
+        const result = await retryInvestigation(backendUrl, investigation.id);
+        set({
+          isSubmitting: false,
+          investigation: result,
+          investigationError: null,
+          backendState: 'online',
+        });
+        if (result.status === 'queued' || result.status === 'fetching_listing') {
+          startPolling(result.id);
+        }
+      } catch (err) {
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Failed to retry investigation.';
+        set({
+          isSubmitting: false,
+          investigationError: message,
+        });
+      }
+    },
+  };
+});

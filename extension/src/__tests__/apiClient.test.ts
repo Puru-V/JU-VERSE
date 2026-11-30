@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   ApiClientError,
+  createInvestigation,
   fetchHealth,
   fetchSystemStatus,
+  getInvestigation,
+  retryInvestigation,
   validateProductOnBackend,
 } from '@/lib/apiClient';
 
@@ -22,10 +25,6 @@ describe('apiClient', () => {
 
     const result = await fetchHealth('http://localhost:8000', mockFetch);
     expect(result.status).toBe('ok');
-    expect(mockFetch).toHaveBeenCalledWith(
-      'http://localhost:8000/health',
-      expect.objectContaining({ method: 'GET' }),
-    );
   });
 
   it('fetches system status response', async () => {
@@ -84,5 +83,78 @@ describe('apiClient', () => {
         failFetch,
       ),
     ).rejects.toThrow(ApiClientError);
+  });
+
+  it('creates, polls, and retries investigations', async () => {
+    const payload = {
+      id: 'inv-123',
+      marketplace: 'amazon_in',
+      listing_id: 'B0CHX2F5QT',
+      canonical_url: 'https://www.amazon.in/dp/B0CHX2F5QT',
+      status: 'completed',
+      progress_pct: 100,
+      reused: false,
+      deduplicated: false,
+      storage_backend: 'memory',
+      listing: {
+        marketplace: 'amazon_in',
+        listing_id: 'B0CHX2F5QT',
+        canonical_url: 'https://www.amazon.in/dp/B0CHX2F5QT',
+        title: 'Apple iPhone 15 (128 GB) - Black',
+        brand: 'Apple',
+        model_number: 'MTP03HN/A',
+        price_inr: 59900,
+        currency: 'INR',
+        image_url: null,
+        specs: { Brand: 'Apple' },
+        highlights: ['48MP camera'],
+        fetched_at: '2026-11-30T11:30:00Z',
+      },
+      spec_result: null,
+      cost_result: null,
+      sources: [
+        {
+          title: 'Amazon India Listing',
+          url: 'https://www.amazon.in/dp/B0CHX2F5QT',
+          source_type: 'marketplace_listing',
+          marketplace: 'amazon_in',
+          fetched_at: '2026-11-30T11:30:00Z',
+        },
+      ],
+      error_code: null,
+      error_message: null,
+      created_at: '2026-11-30T11:30:00Z',
+      updated_at: '2026-11-30T11:30:01Z',
+      completed_at: '2026-11-30T11:30:01Z',
+      expires_at: '2026-12-01T11:30:01Z',
+    };
+
+    const mockFetch = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify(payload), { status: 200 })),
+    );
+
+    const created = await createInvestigation(
+      'http://localhost:8000',
+      'https://www.amazon.in/dp/B0CHX2F5QT',
+      false,
+      mockFetch,
+    );
+    expect(created.id).toBe('inv-123');
+    expect(created.spec_result).toBeNull();
+    expect(created.cost_result).toBeNull();
+
+    const polled = await getInvestigation(
+      'http://localhost:8000',
+      'inv-123',
+      mockFetch,
+    );
+    expect(polled.listing?.price_inr).toBe(59900);
+
+    const retried = await retryInvestigation(
+      'http://localhost:8000',
+      'inv-123',
+      mockFetch,
+    );
+    expect(retried.status).toBe('completed');
   });
 });

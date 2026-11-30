@@ -61,6 +61,7 @@ class ScrapingdogClient:
         self._max_retries = max(1, max_retries)
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
+        self.scrape_call_count: int = 0
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None) -> ScrapingdogClient:
@@ -153,6 +154,42 @@ class ScrapingdogClient:
             remaining_credits=remaining,
             message="Scrapingdog credentials verified (0 credits consumed).",
         )
+
+    async def fetch_product_page_html(
+        self,
+        url: str,
+        *,
+        dynamic: bool = False,
+    ) -> str:
+        """
+        Fetch a marketplace product-detail HTML page via Scrapingdog /scrape.
+        Tracks scrape_call_count so tests and live checks can verify 0 calls on reuse.
+        """
+        if not self._api_key:
+            raise ScrapingdogNotConfiguredError(
+                "SCRAPINGDOG_API_KEY is not configured in backend/.env."
+            )
+
+        self.scrape_call_count += 1
+        response = await self._request_json(
+            "GET",
+            "/scrape",
+            params={
+                "api_key": self._api_key,
+                "url": url,
+                "dynamic": "true" if dynamic else "false",
+            },
+        )
+
+        if response.status_code != 200:
+            raise ScrapingdogError(
+                f"Scrapingdog failed to fetch listing (HTTP {response.status_code})."
+            )
+
+        html = response.text
+        if not html or not html.strip():
+            raise ScrapingdogError("Scrapingdog returned an empty response body.")
+        return html
 
 
 async def _cli_check() -> int:

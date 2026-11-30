@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+
+from app.clients.scrapingdog import (
+    ScrapingdogClient,
+    ScrapingdogError,
+    ScrapingdogNotConfiguredError,
+)
+from app.core.config import Settings, get_settings
+from app.db.repository import (
+    AcquisitionResult,
+    InMemoryInvestigationStore,
+    InvestigationRecord,
+    InvestigationStore,
+    PostgresInvestigationStore,
+)
+from app.db.session import get_session_factory
+from app.services.listing_parser import ListingParseError, parse_marketplace_html
+from app.services.url_validator import (
+    Marketplace,
+    validate_product_url,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class InvestigationOutcome:
+    record: InvestigationRecord
+    reused: bool
+    deduplicated: bool
+    storage_backend: str
+
+
+class InvestigationService:
+    """
+    Coordinates Phase 2 product investigations:
+      queued -> fetching_listing -> completed | failed
+
+    Guarantees:
+    - Fresh completed results are reused by (marketplace, listing_id) with 0 Scrapingdog calls.
+    - Concurrent/duplicate requests for an active job reuse the same in-progress job.
+    - Background tasks enforce an execution timeout and never share DB sessions across tasks.
+    """
+
+    def __init__(
+        self,
+        *,
+        store: InvestigationStore,
+        scrapingdog_client: ScrapingdogClient,
+        ttl_hours: int = 24,
+        timeout_seconds: float = 45.0,
+    ) -> None:
+        self._store = store
+        self._scrapingdog = scrapingdog_client
+        self._ttl_hours = ttl_hours
+        self._timeout_seconds = timeout_seconds
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    @classmethod
+    def from_runtime(cls, settings: Settings | None = None) -> InvestigationService:
+        cfg = settings or get_settings()
+        session_factory = get_session_factory()
+        store: InvestigationStore = (
+            PostgresInvestigationStore(session_factory)
+            if session_factory is not None
+            else InMemoryInvestigationStore()
+        )
+        client = ScrapingdogClient.from_settings(cfg)
+        return cls(
+            store=store,
+            scrapingdog_client=client,
+            ttl_hours=cfg.investigation_ttl_hours,
+            timeout_seconds=cfg.investigation_timeout_seconds,
+        )
+
+    @property
+    def store(self) -> InvestigationStore:
+        return self._store
+
+    @property
+    def scrapingdog_client(self) -> ScrapingdogClient:
+        return self._scrapingdog
+
+    async def aclose(self) -> None:
+        for task in list(self._tasks):
+            if not task.done():
+                task.cancel()
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks.clear()
+        await self._scrapingdog.aclose()
+
+    async def start_or_reuse(
+        self,
+        raw_url: str,
+        *,
+        force_refresh: bool = False,
+    ) -> InvestigationOutcome:
+        validated = validate_product_url(raw_url)
+
+        acquisition: AcquisitionResult = await self._store.acquire_or_create(
+            marketplace=validated.marketplace,
+            listing_id=validated.product_id,
+            canonical_url=validated.canonical_url,
+            force_refresh=force_refresh,
+            stale_after_seconds=self._timeout_seconds,
+        )
+
+        if acquisition.created:
+            self._spawn_job(
+                investigation_id=acquisition.record.id,
+                marketplace=validated.marketplace,
+                listing_id=validated.product_id,
+                canonical_url=validated.canonical_url,
+            )
+
+        return InvestigationOutcome(
+            record=acquisition.record,
+            reused=acquisition.reused,
+            deduplicated=acquisition.deduplicated,
+            storage_backend=self._store.backend_name,
+        )
+
+    async def get_by_id(self, investigation_id: str) -> InvestigationOutcome | None:
+        record = await self._store.get_by_id(
+            investigation_id,
+            stale_after_seconds=self._timeout_seconds,
+        )
+        if record is None:
+            return None
+        return InvestigationOutcome(
+            record=record,
+            reused=False,
+            deduplicated=False,
+            storage_backend=self._store.backend_name,
+        )
+
+    async def retry_by_id(self, investigation_id: str) -> InvestigationOutcome | None:
+        existing = await self._store.get_by_id(
+            investigation_id,
+            stale_after_seconds=self._timeout_seconds,
+        )
+        if existing is None:
+            return None
+
+        if existing.status in ("queued", "fetching_listing"):
+            return InvestigationOutcome(
+                record=existing,
+                reused=False,
+                deduplicated=True,
+                storage_backend=self._store.backend_name,
+            )
+
+        return await self.start_or_reuse(existing.canonical_url, force_refresh=True)
+
+    def _spawn_job(
+        self,
+        *,
+        investigation_id: str,
+        marketplace: Marketplace,
+        listing_id: str,
+        canonical_url: str,
+    ) -> None:
+        task = asyncio.create_task(
+            self._execute_with_timeout(
+                investigation_id=investigation_id,
+                marketplace=marketplace,
+                listing_id=listing_id,
+                canonical_url=canonical_url,
+            ),
+            name=f"investigation-{investigation_id}",
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _execute_with_timeout(
+        self,
+        *,
+        investigation_id: str,
+        marketplace: Marketplace,
+        listing_id: str,
+        canonical_url: str,
+    ) -> None:
+        try:
+            await asyncio.wait_for(
+                self._run_pipeline(
+                    investigation_id=investigation_id,
+                    marketplace=marketplace,
+                    listing_id=listing_id,
+                    canonical_url=canonical_url,
+                ),
+                timeout=self._timeout_seconds,
+            )
+        except TimeoutError:
+            logger.warning("Investigation %s timed out after %.1fs", investigation_id, self._timeout_seconds)
+            await self._store.mark_failed(
+                investigation_id,
+                error_code="timeout",
+                error_message=(
+                    f"Listing fetch timed out after {int(self._timeout_seconds)}s. "
+                    "Use Retry to try again."
+                ),
+            )
+        except asyncio.CancelledError:
+            await self._store.mark_failed(
+                investigation_id,
+                error_code="interrupted",
+                error_message="Investigation was interrupted before completion. Retry to run again.",
+            )
+            raise
+        except ScrapingdogNotConfiguredError as exc:
+            await self._store.mark_failed(
+                investigation_id,
+                error_code="missing_credentials",
+                error_message=str(exc),
+            )
+        except ScrapingdogError as exc:
+            await self._store.mark_failed(
+                investigation_id,
+                error_code="fetch_failed",
+                error_message=str(exc),
+            )
+        except ListingParseError as exc:
+            await self._store.mark_failed(
+                investigation_id,
+                error_code="parse_failed",
+                error_message=str(exc),
+            )
+        except Exception as exc:
+            logger.exception("Investigation %s failed unexpectedly", investigation_id)
+            await self._store.mark_failed(
+                investigation_id,
+                error_code="internal_error",
+                error_message=f"Unexpected error during listing extraction ({exc.__class__.__name__}).",
+            )
+
+    async def _run_pipeline(
+        self,
+        *,
+        investigation_id: str,
+        marketplace: Marketplace,
+        listing_id: str,
+        canonical_url: str,
+    ) -> None:
+        await self._store.mark_fetching(investigation_id)
+
+        html = await self._scrapingdog.fetch_product_page_html(canonical_url)
+        extracted = parse_marketplace_html(
+            marketplace,
+            html,
+            canonical_url=canonical_url,
+            listing_id=listing_id,
+        )
+
+        marketplace_label = (
+            "Amazon India" if marketplace == "amazon_in" else "Flipkart"
+        )
+        sources = [
+            {
+                "title": f"{marketplace_label} Listing — {extracted.title}",
+                "url": canonical_url,
+                "source_type": "marketplace_listing",
+                "marketplace": marketplace,
+                "fetched_at": extracted.fetched_at,
+            }
+        ]
+
+        await self._store.mark_completed(
+            investigation_id,
+            listing_snapshot=extracted.to_snapshot(),
+            sources=sources,
+            ttl_hours=self._ttl_hours,
+        )

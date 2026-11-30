@@ -1,4 +1,4 @@
-import { Globe, Loader2, Search } from 'lucide-react';
+import { Globe, Loader2, RefreshCw, Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/store/useAppStore';
@@ -6,12 +6,26 @@ import { useAppStore } from '@/store/useAppStore';
 export function TabStatusBar() {
   const parsedUrl = useAppStore((s) => s.parsedUrl);
   const activeTabTitle = useAppStore((s) => s.activeTabTitle);
-  const investigationState = useAppStore((s) => s.investigationState);
+  const investigation = useAppStore((s) => s.investigation);
+  const isSubmitting = useAppStore((s) => s.isSubmitting);
   const investigateCurrentProduct = useAppStore(
     (s) => s.investigateCurrentProduct,
   );
 
-  const isLoading = investigationState === 'loading';
+  const isInProgress =
+    isSubmitting ||
+    investigation?.status === 'queued' ||
+    investigation?.status === 'fetching_listing';
+
+  const isCompleted = investigation?.status === 'completed';
+
+  const buttonLabel = isSubmitting
+    ? 'Starting...'
+    : investigation?.status === 'queued'
+      ? 'Queued...'
+      : investigation?.status === 'fetching_listing'
+        ? 'Fetching...'
+        : 'Investigate Product';
 
   return (
     <section className="border-b border-zinc-200 bg-white px-3 py-2.5 space-y-2">
@@ -32,7 +46,10 @@ export function TabStatusBar() {
         )}
       </div>
 
-      <p className="truncate font-mono text-[11px] text-zinc-500" title={parsedUrl.originalUrl}>
+      <p
+        className="truncate font-mono text-[11px] text-zinc-500"
+        title={parsedUrl.originalUrl}
+      >
         {parsedUrl.originalUrl || 'No active URL'}
       </p>
 
@@ -47,23 +64,37 @@ export function TabStatusBar() {
           </span>
         )}
 
-        <Button
-          size="sm"
-          disabled={!parsedUrl.supported || isLoading}
-          onClick={() => void investigateCurrentProduct()}
-        >
-          {isLoading ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Checking...
-            </>
-          ) : (
-            <>
-              <Search className="h-3.5 w-3.5" />
-              Investigate Product
-            </>
+        <div className="flex items-center gap-1.5">
+          {isCompleted && (
+            <Button
+              variant="outline"
+              size="sm"
+              title="Force fresh listing fetch"
+              disabled={!parsedUrl.supported || isInProgress}
+              onClick={() => void investigateCurrentProduct(true)}
+            >
+              <RefreshCw className="h-3 w-3" />
+              Refresh
+            </Button>
           )}
-        </Button>
+          <Button
+            size="sm"
+            disabled={!parsedUrl.supported || isInProgress}
+            onClick={() => void investigateCurrentProduct(false)}
+          >
+            {isInProgress ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {buttonLabel}
+              </>
+            ) : (
+              <>
+                <Search className="h-3.5 w-3.5" />
+                Investigate Product
+              </>
+            )}
+          </Button>
+        </div>
       </div>
     </section>
   );

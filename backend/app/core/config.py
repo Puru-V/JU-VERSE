@@ -42,7 +42,11 @@ class Settings(BaseSettings):
     scrapingdog_base_url: str = Field(default="https://api.scrapingdog.com")
     scrapingdog_timeout_seconds: float = Field(default=20.0, gt=0.0, le=120.0)
 
-    # Reserved for Phase 2+
+    # Investigation lifecycle & TTL caching
+    investigation_ttl_hours: int = Field(default=24, ge=1, le=168)
+    investigation_timeout_seconds: float = Field(default=45.0, gt=1.0, le=300.0)
+
+    # Reserved for Phase 2+/3 LLM adapter
     gemini_api_key: str | None = Field(default=None)
 
     @property

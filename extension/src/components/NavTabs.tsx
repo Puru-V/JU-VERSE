@@ -2,34 +2,30 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   EmptyPanel,
   ErrorPanel,
-  LoadingPanel,
-  ValidatedHandoffPanel,
+  InvestigationProgressPanel,
+  ListingOverviewPanel,
+  SourcesPanel,
 } from '@/components/StatePanels';
 import { useAppStore, type NavSection } from '@/store/useAppStore';
 
-const SECTION_META: Record<
-  Exclude<NavSection, 'overview'>,
+const DEFERRED_SECTIONS: Record<
+  'specs' | 'costs' | 'compare',
   { title: string; message: string }
 > = {
   specs: {
-    title: 'SpecPolice — Specification Verification',
+    title: 'SpecPolice — Manufacturer Verification',
     message:
-      'No verified manufacturer specifications loaded yet. Spec verification will appear here once the investigation engine is implemented.',
+      'Specification verification against official manufacturer pages will be enabled in Phase 3. Extracted marketplace specs are shown in Overview.',
   },
   costs: {
     title: 'AfterBuy — Ownership Cost Analysis',
     message:
-      'No ownership-cost breakdown available yet. Long-term consumable, energy, and maintenance estimates will appear here in the next phase.',
+      'Long-term ownership cost modeling and usage presets will be enabled in Phase 3.',
   },
   compare: {
     title: 'Side-by-Side Comparison',
     message:
-      'No products queued for comparison yet. Investigated products will be comparable here.',
-  },
-  sources: {
-    title: 'Verification Sources',
-    message:
-      'No external manufacturer or marketplace sources recorded for this session yet.',
+      'Product comparison across investigated listings will be enabled in a subsequent phase.',
   },
 };
 
@@ -40,12 +36,17 @@ export function NavTabs() {
   const backendState = useAppStore((s) => s.backendState);
   const backendError = useAppStore((s) => s.backendError);
   const checkBackendStatus = useAppStore((s) => s.checkBackendStatus);
-  const investigationState = useAppStore((s) => s.investigationState);
-  const validationResult = useAppStore((s) => s.validationResult);
+  const investigation = useAppStore((s) => s.investigation);
+  const isSubmitting = useAppStore((s) => s.isSubmitting);
   const investigationError = useAppStore((s) => s.investigationError);
-  const investigateCurrentProduct = useAppStore(
-    (s) => s.investigateCurrentProduct,
+  const retryCurrentInvestigation = useAppStore(
+    (s) => s.retryCurrentInvestigation,
   );
+
+  const isInProgress =
+    isSubmitting ||
+    investigation?.status === 'queued' ||
+    investigation?.status === 'fetching_listing';
 
   return (
     <Tabs
@@ -80,32 +81,40 @@ export function NavTabs() {
               }
               message={parsedUrl.message}
             />
-          ) : investigationState === 'loading' ? (
-            <LoadingPanel message="Sending product URL to local backend for validation..." />
-          ) : investigationState === 'error' && investigationError ? (
+          ) : isInProgress ? (
+            <InvestigationProgressPanel investigation={investigation} />
+          ) : investigationError || investigation?.status === 'failed' ? (
             <ErrorPanel
-              title="Backend validation failed"
-              message={investigationError}
-              onRetry={() => void investigateCurrentProduct()}
+              title="Investigation failed"
+              message={
+                investigationError ||
+                investigation?.error_message ||
+                'Unable to extract marketplace listing.'
+              }
+              onRetry={() => void retryCurrentInvestigation()}
             />
-          ) : investigationState === 'validated' && validationResult ? (
-            <ValidatedHandoffPanel result={validationResult} />
+          ) : investigation?.status === 'completed' ? (
+            <ListingOverviewPanel investigation={investigation} />
           ) : (
             <EmptyPanel
               title="Product detected"
-              message={`Ready to validate this ${parsedUrl.marketplaceLabel} product (${parsedUrl.productId}) with the local backend. Click "Investigate Product" above.`}
+              message={`Ready to fetch and extract this ${parsedUrl.marketplaceLabel} listing (${parsedUrl.productId}). Click "Investigate Product" above.`}
             />
           )}
         </TabsContent>
 
-        {(['specs', 'costs', 'compare', 'sources'] as const).map((key) => (
+        {(['specs', 'costs', 'compare'] as const).map((key) => (
           <TabsContent key={key} value={key}>
             <EmptyPanel
-              title={SECTION_META[key].title}
-              message={SECTION_META[key].message}
+              title={DEFERRED_SECTIONS[key].title}
+              message={DEFERRED_SECTIONS[key].message}
             />
           </TabsContent>
         ))}
+
+        <TabsContent value="sources">
+          <SourcesPanel sources={investigation?.sources ?? []} />
+        </TabsContent>
       </div>
     </Tabs>
   );

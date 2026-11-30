@@ -14,19 +14,25 @@ from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.db.session import dispose_db_engine, init_db_engine
+from app.services.investigations import InvestigationService
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
     logger.info("Starting %s (%s)", settings.app_name, settings.app_env)
     init_db_engine(settings)
+    if getattr(app.state, "investigation_service", None) is None:
+        app.state.investigation_service = InvestigationService.from_runtime(settings)
     try:
         yield
     finally:
+        service = getattr(app.state, "investigation_service", None)
+        if service is not None:
+            await service.aclose()
         await dispose_db_engine()
         logger.info("Shutdown complete for %s", settings.app_name)
 

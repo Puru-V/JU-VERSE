@@ -9,8 +9,8 @@ from app.main import create_app
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.delenv("SCRAPINGDOG_API_KEY", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("SCRAPINGDOG_API_KEY", "")
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as test_client:
