@@ -1,15 +1,21 @@
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  HelpCircle,
   Info,
   Loader2,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type {
+  ClaimStatus,
   InvestigationResponse,
   InvestigationSource,
+  SpecPoliceResult,
 } from '@/lib/apiClient';
 
 function formatInr(amount: number | null): string {
@@ -19,6 +25,37 @@ function formatInr(amount: number | null): string {
     currency: 'INR',
     maximumFractionDigits: 0,
   }).format(amount);
+}
+
+function claimBadgeVariant(
+  status: ClaimStatus,
+): 'success' | 'destructive' | 'warning' | 'secondary' {
+  switch (status) {
+    case 'Matched':
+      return 'success';
+    case 'Contradiction':
+      return 'destructive';
+    case 'Ambiguous':
+      return 'warning';
+    case 'Unverified':
+      return 'secondary';
+  }
+}
+
+function verdictMeta(verdict: SpecPoliceResult['verdict']): {
+  label: string;
+  variant: 'success' | 'destructive' | 'warning' | 'secondary';
+} {
+  switch (verdict) {
+    case 'verified':
+      return { label: 'Verified', variant: 'success' };
+    case 'discrepancies_found':
+      return { label: 'Discrepancies Found', variant: 'destructive' };
+    case 'partial':
+      return { label: 'Partially Verified', variant: 'warning' };
+    case 'unavailable':
+      return { label: 'Official Specs Unavailable', variant: 'secondary' };
+  }
 }
 
 export function ErrorPanel({
@@ -76,9 +113,11 @@ export function InvestigationProgressPanel({
   const status = investigation?.status ?? 'queued';
   const progress = investigation?.progress_pct ?? 10;
   const label =
-    status === 'fetching_listing'
-      ? 'Fetching marketplace product listing...'
-      : 'Queued investigation job...';
+    status === 'verifying_specs'
+      ? 'Verifying specs against official manufacturer...'
+      : status === 'fetching_listing'
+        ? 'Fetching marketplace product listing...'
+        : 'Queued investigation job...';
 
   return (
     <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-800 space-y-2">
@@ -108,8 +147,10 @@ export function InvestigationProgressPanel({
 
 export function ListingOverviewPanel({
   investigation,
+  onOpenSpecs,
 }: {
   investigation: InvestigationResponse;
+  onOpenSpecs?: () => void;
 }) {
   const listing = investigation.listing;
   if (!listing) {
@@ -121,10 +162,57 @@ export function ListingOverviewPanel({
     );
   }
 
-  const specEntries = Object.entries(listing.specs).slice(0, 10);
+  const sp = investigation.spec_result;
+  const specEntries = Object.entries(listing.specs).slice(0, 8);
 
   return (
     <div className="space-y-2.5 text-xs">
+      {sp && (
+        <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {sp.verdict === 'discrepancies_found' ? (
+                <ShieldAlert className="h-3.5 w-3.5 text-red-700" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5 text-zinc-900" />
+              )}
+              <span className="font-semibold text-zinc-900">SpecPolice</span>
+            </div>
+            <Badge variant={verdictMeta(sp.verdict).variant}>
+              {verdictMeta(sp.verdict).label}
+            </Badge>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-zinc-700">{sp.summary}</p>
+
+          <div className="flex items-center justify-between gap-2 border-t border-zinc-200 pt-2 text-[11px]">
+            <div className="flex flex-wrap gap-2 text-zinc-600">
+              <span>
+                <strong className="text-emerald-800">{sp.counts.matched}</strong> matched
+              </span>
+              <span>
+                <strong className="text-red-800">{sp.counts.contradiction}</strong> conflicts
+              </span>
+              <span>
+                <strong className="text-amber-800">{sp.counts.ambiguous}</strong> ambiguous
+              </span>
+              <span>
+                <strong className="text-zinc-700">{sp.counts.unverified}</strong> unverified
+              </span>
+            </div>
+            {onOpenSpecs && (
+              <button
+                type="button"
+                onClick={onOpenSpecs}
+                className="shrink-0 font-medium text-zinc-900 underline hover:text-zinc-700 cursor-pointer"
+              >
+                Inspect Specs
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="rounded-md border border-zinc-200 bg-white p-3 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -192,6 +280,194 @@ export function ListingOverviewPanel({
   );
 }
 
+export function SpecPolicePanel({
+  specResult,
+}: {
+  specResult: SpecPoliceResult;
+}) {
+  const meta = verdictMeta(specResult.verdict);
+
+  return (
+    <div className="space-y-2.5 text-xs">
+      {/* Identity & Verdict Summary */}
+      <div className="rounded-md border border-zinc-200 bg-white p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <Badge variant={meta.variant}>{meta.label}</Badge>
+          <div className="flex items-center gap-1">
+            {specResult.manufacturer_cache_hit && (
+              <Badge variant="secondary">Manufacturer Cache</Badge>
+            )}
+            <Badge variant="secondary">{specResult.identity.category}</Badge>
+          </div>
+        </div>
+
+        <p className="text-[11px] leading-relaxed text-zinc-700">
+          {specResult.summary}
+        </p>
+
+        <dl className="grid grid-cols-2 gap-x-2 gap-y-1 border-t border-zinc-100 pt-2 text-[11px]">
+          <div>
+            <dt className="text-zinc-400">Model</dt>
+            <dd className="font-medium text-zinc-900 truncate">
+              {[specResult.identity.brand, specResult.identity.model]
+                .filter(Boolean)
+                .join(' ') || 'Unknown'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-zinc-400">Region / Variant</dt>
+            <dd className="font-medium text-zinc-900 truncate">
+              {specResult.identity.regional_variant || 'India'}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="grid grid-cols-4 gap-1 border-t border-zinc-100 pt-2 text-center text-[10px]">
+          <div className="rounded border border-emerald-200 bg-emerald-50 py-1 text-emerald-900">
+            <div className="font-semibold text-xs">{specResult.counts.matched}</div>
+            Matched
+          </div>
+          <div className="rounded border border-red-200 bg-red-50 py-1 text-red-900">
+            <div className="font-semibold text-xs">
+              {specResult.counts.contradiction}
+            </div>
+            Conflict
+          </div>
+          <div className="rounded border border-amber-200 bg-amber-50 py-1 text-amber-900">
+            <div className="font-semibold text-xs">{specResult.counts.ambiguous}</div>
+            Ambiguous
+          </div>
+          <div className="rounded border border-zinc-200 bg-zinc-50 py-1 text-zinc-800">
+            <div className="font-semibold text-xs">{specResult.counts.unverified}</div>
+            Unverified
+          </div>
+        </div>
+      </div>
+
+      {/* Variant Warning */}
+      {specResult.identity.variant_warning && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950 flex items-start gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+          <div>
+            <p className="font-semibold">Variant Match Warning</p>
+            <p>{specResult.identity.variant_warning}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Internal Listing Contradictions */}
+      {specResult.internal_contradictions.length > 0 && (
+        <div className="rounded-md border border-red-200 bg-red-50 p-3 space-y-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-red-900 flex items-center gap-1.5">
+            <ShieldAlert className="h-3.5 w-3.5" />
+            Internal Listing Contradictions
+          </h3>
+          {specResult.internal_contradictions.map((item, idx) => (
+            <div
+              key={`${item.attribute}-${idx}`}
+              className="rounded border border-red-200 bg-white p-2 space-y-1 text-[11px]"
+            >
+              <p className="font-semibold text-red-900">{item.attribute}</p>
+              <p className="text-zinc-700">• {item.claim_a}</p>
+              <p className="text-zinc-700">• {item.claim_b}</p>
+              <p className="text-red-800">{item.explanation}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Specification Claims */}
+      <div className="space-y-1.5">
+        <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+          Specification Claims ({specResult.claims.length})
+        </h3>
+        {specResult.claims.length === 0 ? (
+          <EmptyPanel
+            title="No comparable claims"
+            message="No structured specifications were extracted from this listing."
+          />
+        ) : (
+          specResult.claims.map((claim, idx) => (
+            <div
+              key={`${claim.attribute}-${idx}`}
+              className="rounded-md border border-zinc-200 bg-white p-2.5 space-y-1.5 text-[11px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-zinc-900">
+                  {claim.attribute}
+                </span>
+                <Badge variant={claimBadgeVariant(claim.status)}>
+                  {claim.status}
+                </Badge>
+              </div>
+
+              <div className="grid grid-cols-[78px_1fr] gap-x-2 gap-y-0.5 text-[11px]">
+                <span className="text-zinc-500">Listing:</span>
+                <span className="text-zinc-900 break-words">
+                  {claim.marketplace_value}
+                </span>
+                <span className="text-zinc-500">Official:</span>
+                <span className="text-zinc-900 break-words">
+                  {claim.official_value ?? 'Not stated in retrieved official docs'}
+                </span>
+              </div>
+
+              <p className="text-zinc-600 leading-snug">{claim.explanation}</p>
+
+              {claim.evidence_url && (
+                <div className="flex items-center justify-between gap-2 border-t border-zinc-100 pt-1 text-[10px] text-zinc-500">
+                  <a
+                    href={claim.evidence_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-zinc-700 underline hover:text-zinc-950 truncate"
+                  >
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                    Official evidence
+                  </a>
+                  <span className="shrink-0">
+                    {new Date(claim.retrieved_at).toLocaleTimeString()}
+                  </span>
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Hidden Limitations */}
+      {specResult.hidden_limitations.length > 0 && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-amber-900 flex items-center gap-1.5">
+            <HelpCircle className="h-3.5 w-3.5" />
+            Hidden Limitations &amp; Caveats
+          </h3>
+          {specResult.hidden_limitations.map((lim, idx) => (
+            <div
+              key={`${lim.title}-${idx}`}
+              className="rounded border border-amber-200 bg-white p-2 space-y-1 text-[11px]"
+            >
+              <p className="font-semibold text-zinc-900">{lim.title}</p>
+              <p className="text-zinc-700">{lim.explanation}</p>
+              {lim.evidence_url && (
+                <a
+                  href={lim.evidence_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[10px] text-zinc-700 underline hover:text-zinc-950"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Source
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SourcesPanel({ sources }: { sources: InvestigationSource[] }) {
   if (sources.length === 0) {
     return (
@@ -201,6 +477,19 @@ export function SourcesPanel({ sources }: { sources: InvestigationSource[] }) {
       />
     );
   }
+
+  const labelForType = (sourceType: InvestigationSource['source_type']) => {
+    switch (sourceType) {
+      case 'marketplace_listing':
+        return 'Marketplace Listing';
+      case 'manufacturer_official':
+        return 'Official Manufacturer';
+      case 'manufacturer_manual':
+        return 'Official Support / Manual';
+      default:
+        return sourceType;
+    }
+  };
 
   return (
     <div className="space-y-2 text-xs">
@@ -222,11 +511,7 @@ export function SourcesPanel({ sources }: { sources: InvestigationSource[] }) {
             {src.url}
           </p>
           <div className="flex items-center justify-between pt-0.5 text-[10px] text-zinc-500">
-            <Badge variant="secondary">
-              {src.source_type === 'marketplace_listing'
-                ? 'Marketplace Listing'
-                : src.source_type}
-            </Badge>
+            <Badge variant="secondary">{labelForType(src.source_type)}</Badge>
             <span>{new Date(src.fetched_at).toLocaleTimeString()}</span>
           </div>
         </a>

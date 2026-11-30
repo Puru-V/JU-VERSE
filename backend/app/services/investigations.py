@@ -4,13 +4,16 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
+from app.clients.llm import LLMAdapter
 from app.clients.scrapingdog import (
     ScrapingdogClient,
     ScrapingdogError,
     ScrapingdogNotConfiguredError,
 )
 from app.core.config import Settings, get_settings
+from app.db.cache import CacheStore, InMemoryCacheStore, PostgresCacheStore
 from app.db.repository import (
+    IN_PROGRESS_STATUSES,
     AcquisitionResult,
     InMemoryInvestigationStore,
     InvestigationRecord,
@@ -19,6 +22,8 @@ from app.db.repository import (
 )
 from app.db.session import get_session_factory
 from app.services.listing_parser import ListingParseError, parse_marketplace_html
+from app.services.manufacturer_discovery import ManufacturerDiscoveryService
+from app.services.specpolice import SpecPoliceService
 from app.services.url_validator import (
     Marketplace,
     validate_product_url,
@@ -37,12 +42,13 @@ class InvestigationOutcome:
 
 class InvestigationService:
     """
-    Coordinates Phase 2 product investigations:
-      queued -> fetching_listing -> completed | failed
+    Coordinates shared product investigations:
+      queued -> fetching_listing -> verifying_specs -> completed | failed
 
     Guarantees:
     - Fresh completed results are reused by (marketplace, listing_id) with 0 Scrapingdog calls.
     - Concurrent/duplicate requests for an active job reuse the same in-progress job.
+    - Manufacturer specs are reused via PostgreSQL TTL cache (`cache_entries`).
     - Background tasks enforce an execution timeout and never share DB sessions across tasks.
     """
 
@@ -51,11 +57,15 @@ class InvestigationService:
         *,
         store: InvestigationStore,
         scrapingdog_client: ScrapingdogClient,
+        specpolice_service: SpecPoliceService | None = None,
+        cache_store: CacheStore | None = None,
         ttl_hours: int = 24,
-        timeout_seconds: float = 45.0,
+        timeout_seconds: float = 90.0,
     ) -> None:
         self._store = store
         self._scrapingdog = scrapingdog_client
+        self._cache_store = cache_store or InMemoryCacheStore()
+        self._specpolice = specpolice_service
         self._ttl_hours = ttl_hours
         self._timeout_seconds = timeout_seconds
         self._tasks: set[asyncio.Task[None]] = set()
@@ -69,10 +79,27 @@ class InvestigationService:
             if session_factory is not None
             else InMemoryInvestigationStore()
         )
+        cache_store: CacheStore = (
+            PostgresCacheStore(session_factory)
+            if session_factory is not None
+            else InMemoryCacheStore()
+        )
         client = ScrapingdogClient.from_settings(cfg)
+        discovery = ManufacturerDiscoveryService(
+            scrapingdog_client=client,
+            cache_store=cache_store,
+            cache_ttl_hours=cfg.manufacturer_cache_ttl_hours,
+        )
+        llm_adapter = LLMAdapter.from_settings(client, cfg)
+        specpolice = SpecPoliceService(
+            discovery_service=discovery,
+            llm_adapter=llm_adapter,
+        )
         return cls(
             store=store,
             scrapingdog_client=client,
+            specpolice_service=specpolice,
+            cache_store=cache_store,
             ttl_hours=cfg.investigation_ttl_hours,
             timeout_seconds=cfg.investigation_timeout_seconds,
         )
@@ -84,6 +111,10 @@ class InvestigationService:
     @property
     def scrapingdog_client(self) -> ScrapingdogClient:
         return self._scrapingdog
+
+    @property
+    def cache_store(self) -> CacheStore:
+        return self._cache_store
 
     async def aclose(self) -> None:
         for task in list(self._tasks):
@@ -116,6 +147,7 @@ class InvestigationService:
                 marketplace=validated.marketplace,
                 listing_id=validated.product_id,
                 canonical_url=validated.canonical_url,
+                force_refresh=force_refresh,
             )
 
         return InvestigationOutcome(
@@ -147,7 +179,7 @@ class InvestigationService:
         if existing is None:
             return None
 
-        if existing.status in ("queued", "fetching_listing"):
+        if existing.status in IN_PROGRESS_STATUSES:
             return InvestigationOutcome(
                 record=existing,
                 reused=False,
@@ -164,6 +196,7 @@ class InvestigationService:
         marketplace: Marketplace,
         listing_id: str,
         canonical_url: str,
+        force_refresh: bool,
     ) -> None:
         task = asyncio.create_task(
             self._execute_with_timeout(
@@ -171,6 +204,7 @@ class InvestigationService:
                 marketplace=marketplace,
                 listing_id=listing_id,
                 canonical_url=canonical_url,
+                force_refresh=force_refresh,
             ),
             name=f"investigation-{investigation_id}",
         )
@@ -184,6 +218,7 @@ class InvestigationService:
         marketplace: Marketplace,
         listing_id: str,
         canonical_url: str,
+        force_refresh: bool,
     ) -> None:
         try:
             await asyncio.wait_for(
@@ -192,50 +227,75 @@ class InvestigationService:
                     marketplace=marketplace,
                     listing_id=listing_id,
                     canonical_url=canonical_url,
+                    force_refresh=force_refresh,
                 ),
                 timeout=self._timeout_seconds,
             )
         except TimeoutError:
-            logger.warning("Investigation %s timed out after %.1fs", investigation_id, self._timeout_seconds)
-            await self._store.mark_failed(
+            logger.warning(
+                "Investigation %s timed out after %.1fs",
+                investigation_id,
+                self._timeout_seconds,
+            )
+            await self._safe_mark_failed(
                 investigation_id,
                 error_code="timeout",
                 error_message=(
-                    f"Listing fetch timed out after {int(self._timeout_seconds)}s. "
+                    f"Investigation timed out after {int(self._timeout_seconds)}s. "
                     "Use Retry to try again."
                 ),
             )
         except asyncio.CancelledError:
-            await self._store.mark_failed(
+            await self._safe_mark_failed(
                 investigation_id,
                 error_code="interrupted",
                 error_message="Investigation was interrupted before completion. Retry to run again.",
             )
             raise
         except ScrapingdogNotConfiguredError as exc:
-            await self._store.mark_failed(
+            await self._safe_mark_failed(
                 investigation_id,
                 error_code="missing_credentials",
                 error_message=str(exc),
             )
         except ScrapingdogError as exc:
-            await self._store.mark_failed(
+            await self._safe_mark_failed(
                 investigation_id,
                 error_code="fetch_failed",
                 error_message=str(exc),
             )
         except ListingParseError as exc:
-            await self._store.mark_failed(
+            await self._safe_mark_failed(
                 investigation_id,
                 error_code="parse_failed",
                 error_message=str(exc),
             )
         except Exception as exc:
             logger.exception("Investigation %s failed unexpectedly", investigation_id)
-            await self._store.mark_failed(
+            await self._safe_mark_failed(
                 investigation_id,
                 error_code="internal_error",
-                error_message=f"Unexpected error during listing extraction ({exc.__class__.__name__}).",
+                error_message=f"Unexpected error during investigation ({exc.__class__.__name__}).",
+            )
+
+    async def _safe_mark_failed(
+        self,
+        investigation_id: str,
+        *,
+        error_code: str,
+        error_message: str,
+    ) -> None:
+        try:
+            await self._store.mark_failed(
+                investigation_id,
+                error_code=error_code,
+                error_message=error_message,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to persist failed status (%s) for investigation %s",
+                error_code,
+                investigation_id,
             )
 
     async def _run_pipeline(
@@ -245,7 +305,9 @@ class InvestigationService:
         marketplace: Marketplace,
         listing_id: str,
         canonical_url: str,
+        force_refresh: bool,
     ) -> None:
+        # Stage 1: Fetch & parse marketplace listing
         await self._store.mark_fetching(investigation_id)
 
         html = await self._scrapingdog.fetch_product_page_html(canonical_url)
@@ -268,10 +330,27 @@ class InvestigationService:
                 "fetched_at": extracted.fetched_at,
             }
         ]
+        listing_snapshot = extracted.to_snapshot()
+
+        # Stage 2: Phase 3A SpecPolice verification (if enabled on service)
+        spec_result_dict = None
+        if self._specpolice is not None:
+            await self._store.mark_verifying_specs(
+                investigation_id,
+                listing_snapshot=listing_snapshot,
+                sources=sources,
+            )
+            spec_result, official_sources = await self._specpolice.verify_listing(
+                extracted,
+                force_refresh=False,
+            )
+            spec_result_dict = spec_result.model_dump(mode="json")
+            sources.extend(official_sources)
 
         await self._store.mark_completed(
             investigation_id,
-            listing_snapshot=extracted.to_snapshot(),
+            listing_snapshot=listing_snapshot,
             sources=sources,
             ttl_hours=self._ttl_hours,
+            spec_result=spec_result_dict,
         )

@@ -18,7 +18,15 @@ import { parseProductUrl, type UrlParseResult } from '@/lib/urlParser';
 export type NavSection = 'overview' | 'specs' | 'costs' | 'compare' | 'sources';
 
 const POLL_INTERVAL_MS = 1000;
-const MAX_POLL_ATTEMPTS = 60;
+const MAX_POLL_ATTEMPTS = 90;
+
+function isActiveStatus(status: InvestigationResponse['status']): boolean {
+  return (
+    status === 'queued' ||
+    status === 'fetching_listing' ||
+    status === 'verifying_specs'
+  );
+}
 
 let pollTimerId: ReturnType<typeof setTimeout> | null = null;
 let pollToken = 0;
@@ -87,7 +95,7 @@ export const useAppStore = create<AppState>((set, get) => {
           backendState: 'online',
         });
 
-        if (latest.status === 'queued' || latest.status === 'fetching_listing') {
+        if (isActiveStatus(latest.status)) {
           pollTimerId = setTimeout(() => {
             void tick(currentAttempt + 1);
           }, POLL_INTERVAL_MS);
@@ -188,12 +196,7 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
       if (isSubmitting) return;
-      if (
-        !forceRefresh &&
-        investigation &&
-        (investigation.status === 'queued' ||
-          investigation.status === 'fetching_listing')
-      ) {
+      if (!forceRefresh && investigation && isActiveStatus(investigation.status)) {
         return;
       }
 
@@ -216,7 +219,7 @@ export const useAppStore = create<AppState>((set, get) => {
           backendState: 'online',
         });
 
-        if (result.status === 'queued' || result.status === 'fetching_listing') {
+        if (isActiveStatus(result.status)) {
           startPolling(result.id);
         }
       } catch (err) {
@@ -250,7 +253,7 @@ export const useAppStore = create<AppState>((set, get) => {
           investigationError: null,
           backendState: 'online',
         });
-        if (result.status === 'queued' || result.status === 'fetching_listing') {
+        if (isActiveStatus(result.status)) {
           startPolling(result.id);
         }
       } catch (err) {

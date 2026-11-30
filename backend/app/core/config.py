@@ -44,10 +44,14 @@ class Settings(BaseSettings):
 
     # Investigation lifecycle & TTL caching
     investigation_ttl_hours: int = Field(default=24, ge=1, le=168)
-    investigation_timeout_seconds: float = Field(default=45.0, gt=1.0, le=300.0)
+    investigation_timeout_seconds: float = Field(default=90.0, gt=1.0, le=300.0)
+    manufacturer_cache_ttl_hours: int = Field(default=168, ge=1, le=720)
 
-    # Reserved for Phase 2+/3 LLM adapter
+    # LLM adapter (Gemini 3.1 Flash Lite preferred when key set; Scrapingdog ChatGPT pluggable)
+    specpolice_enable_llm: bool = Field(default=True)
     gemini_api_key: str | None = Field(default=None)
+    gemini_model: str = Field(default="gemini-3.1-flash-lite")
+    gemini_timeout_seconds: float = Field(default=25.0, gt=1.0, le=120.0)
 
     @property
     def normalized_database_url(self) -> str | None:

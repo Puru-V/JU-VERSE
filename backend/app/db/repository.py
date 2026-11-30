@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Investigation, Product
 
-InvestigationStatus = Literal["queued", "fetching_listing", "completed", "failed"]
-IN_PROGRESS_STATUSES = ("queued", "fetching_listing")
+InvestigationStatus = Literal[
+    "queued", "fetching_listing", "verifying_specs", "completed", "failed"
+]
+IN_PROGRESS_STATUSES = ("queued", "fetching_listing", "verifying_specs")
 
 
 def utcnow() -> datetime:
@@ -70,6 +72,14 @@ class InvestigationStore(Protocol):
 
     async def mark_fetching(self, investigation_id: str) -> InvestigationRecord | None: ...
 
+    async def mark_verifying_specs(
+        self,
+        investigation_id: str,
+        *,
+        listing_snapshot: dict[str, Any],
+        sources: list[dict[str, Any]],
+    ) -> InvestigationRecord | None: ...
+
     async def mark_completed(
         self,
         investigation_id: str,
@@ -77,6 +87,7 @@ class InvestigationStore(Protocol):
         listing_snapshot: dict[str, Any],
         sources: list[dict[str, Any]],
         ttl_hours: int,
+        spec_result: dict[str, Any] | None = None,
     ) -> InvestigationRecord | None: ...
 
     async def mark_failed(
@@ -203,7 +214,25 @@ class InMemoryInvestigationStore:
             if rec is None:
                 return None
             rec.status = "fetching_listing"
-            rec.progress_pct = 45
+            rec.progress_pct = 30
+            rec.updated_at = utcnow()
+            return rec
+
+    async def mark_verifying_specs(
+        self,
+        investigation_id: str,
+        *,
+        listing_snapshot: dict[str, Any],
+        sources: list[dict[str, Any]],
+    ) -> InvestigationRecord | None:
+        async with self._lock:
+            rec = self._records.get(investigation_id)
+            if rec is None:
+                return None
+            rec.status = "verifying_specs"
+            rec.progress_pct = 65
+            rec.listing_snapshot = listing_snapshot
+            rec.sources = sources
             rec.updated_at = utcnow()
             return rec
 
@@ -214,6 +243,7 @@ class InMemoryInvestigationStore:
         listing_snapshot: dict[str, Any],
         sources: list[dict[str, Any]],
         ttl_hours: int,
+        spec_result: dict[str, Any] | None = None,
     ) -> InvestigationRecord | None:
         async with self._lock:
             rec = self._records.get(investigation_id)
@@ -223,7 +253,7 @@ class InMemoryInvestigationStore:
             rec.status = "completed"
             rec.progress_pct = 100
             rec.listing_snapshot = listing_snapshot
-            rec.spec_result = None
+            rec.spec_result = spec_result
             rec.cost_result = None
             rec.sources = sources
             rec.error_code = None
@@ -424,7 +454,28 @@ class PostgresInvestigationStore:
             if row is None:
                 return None
             row.status = "fetching_listing"
-            row.progress_pct = 45
+            row.progress_pct = 30
+            row.updated_at = utcnow()
+            await session.commit()
+            await session.refresh(row)
+            return _orm_to_record(row)
+
+    async def mark_verifying_specs(
+        self,
+        investigation_id: str,
+        *,
+        listing_snapshot: dict[str, Any],
+        sources: list[dict[str, Any]],
+    ) -> InvestigationRecord | None:
+        inv_uuid = uuid.UUID(investigation_id)
+        async with self._session_factory() as session:
+            row = await session.get(Investigation, inv_uuid)
+            if row is None:
+                return None
+            row.status = "verifying_specs"
+            row.progress_pct = 65
+            row.listing_snapshot = listing_snapshot
+            row.sources = sources
             row.updated_at = utcnow()
             await session.commit()
             await session.refresh(row)
@@ -437,6 +488,7 @@ class PostgresInvestigationStore:
         listing_snapshot: dict[str, Any],
         sources: list[dict[str, Any]],
         ttl_hours: int,
+        spec_result: dict[str, Any] | None = None,
     ) -> InvestigationRecord | None:
         inv_uuid = uuid.UUID(investigation_id)
         async with self._session_factory() as session:
@@ -447,7 +499,7 @@ class PostgresInvestigationStore:
             row.status = "completed"
             row.progress_pct = 100
             row.listing_snapshot = listing_snapshot
-            row.spec_result = None
+            row.spec_result = spec_result
             row.cost_result = None
             row.sources = sources
             row.error_code = None
@@ -456,13 +508,15 @@ class PostgresInvestigationStore:
             row.updated_at = now
             row.expires_at = now + timedelta(hours=ttl_hours)
 
-            # Sync extracted listing metadata onto Product row
+            # Sync extracted listing & identity metadata onto Product row
             if row.product_id is not None:
                 product = await session.get(Product, row.product_id)
                 if product is not None:
                     product.title = listing_snapshot.get("title")
                     product.brand = listing_snapshot.get("brand")
                     product.model_number = listing_snapshot.get("model_number")
+                    if spec_result and isinstance(spec_result.get("identity"), dict):
+                        product.category = spec_result["identity"].get("category")
                     product.price_inr = listing_snapshot.get("price_inr")
                     product.raw_specs = listing_snapshot.get("specs")
                     product.image_url = listing_snapshot.get("image_url")

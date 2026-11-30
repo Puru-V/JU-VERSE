@@ -15,7 +15,8 @@ export function TabStatusBar() {
   const isInProgress =
     isSubmitting ||
     investigation?.status === 'queued' ||
-    investigation?.status === 'fetching_listing';
+    investigation?.status === 'fetching_listing' ||
+    investigation?.status === 'verifying_specs';
 
   const isCompleted = investigation?.status === 'completed';
 
@@ -25,7 +26,9 @@ export function TabStatusBar() {
       ? 'Queued...'
       : investigation?.status === 'fetching_listing'
         ? 'Fetching...'
-        : 'Investigate Product';
+        : investigation?.status === 'verifying_specs'
+          ? 'Verifying...'
+          : 'Investigate Product';
 
   return (
     <section className="border-b border-zinc-200 bg-white px-3 py-2.5 space-y-2">

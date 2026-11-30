@@ -8,6 +8,7 @@ from app.schemas.investigations import (
     InvestigationSource,
     ListingSnapshot,
 )
+from app.schemas.specpolice import SpecPoliceResult
 from app.services.investigations import InvestigationOutcome, InvestigationService
 from app.services.url_validator import ProductUrlValidationError
 
@@ -31,6 +32,11 @@ def _to_response(outcome: InvestigationOutcome) -> InvestigationResponse:
         if rec.listing_snapshot
         else None
     )
+    spec_result = (
+        SpecPoliceResult.model_validate(rec.spec_result)
+        if rec.spec_result
+        else None
+    )
     sources = [InvestigationSource.model_validate(s) for s in rec.sources]
     return InvestigationResponse(
         id=rec.id,
@@ -43,7 +49,7 @@ def _to_response(outcome: InvestigationOutcome) -> InvestigationResponse:
         deduplicated=outcome.deduplicated,
         storage_backend=outcome.storage_backend,  # type: ignore[arg-type]
         listing=listing,
-        spec_result=rec.spec_result,
+        spec_result=spec_result,
         cost_result=rec.cost_result,
         sources=sources,
         error_code=rec.error_code,

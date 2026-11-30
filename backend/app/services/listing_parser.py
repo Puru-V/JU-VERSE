@@ -54,7 +54,8 @@ class ExtractedListing:
 def _clean_text(value: str | None) -> str:
     if not value:
         return ""
-    return re.sub(r"\s+", " ", value).strip()
+    cleaned = value.replace("\u200e", "").replace("\u200f", "").replace("\ufeff", "")
+    return re.sub(r"\s+", " ", cleaned).strip()
 
 
 def _parse_inr_price(raw_text: str | None) -> float | None:
@@ -98,7 +99,9 @@ def parse_amazon_in_html(
     specs: dict[str, str] = {}
     table_selectors = (
         "#productDetails_techSpec_section_1 tr",
+        "#productDetails_techSpec_section_2 tr",
         "#productDetails_detailBullets_sections1 tr",
+        "#productDetails_db_sections tr",
         "#technicalSpecifications_section_1 tr",
         "#productOverview_feature_div tr",
     )
@@ -110,6 +113,18 @@ def parse_amazon_in_html(
                 val = _clean_text(cells[1].get_text(" ", strip=True))
                 if key and val and key not in specs:
                     specs[key] = val
+
+    # Also parse Amazon #detailBullets_feature_div (often holds Item model number / Part Number)
+    for li in soup.select("#detailBullets_feature_div li"):
+        bold = li.select_one("span.a-text-bold")
+        if not bold:
+            continue
+        raw_key = _clean_text(bold.get_text(" ", strip=True))
+        key = re.sub(r"[\s:]+$", "", raw_key)
+        full_text = _clean_text(li.get_text(" ", strip=True))
+        val = full_text[len(raw_key) :].lstrip(": ").strip() if full_text.startswith(raw_key) else ""
+        if key and val and key not in specs:
+            specs[key] = val
 
     # Feature bullets / highlights
     highlights: list[str] = []
@@ -143,11 +158,14 @@ def parse_amazon_in_html(
         or _clean_brand(specs.get("Manufacturer"))
     )
 
-    # Model number
+    # Model number / Part Number (prefer exact SKU/MPN over generic series name)
     model_number = (
         specs.get("Item model number")
-        or specs.get("Model Name")
+        or specs.get("Part Number")
+        or specs.get("Manufacturer Part Number")
         or specs.get("Model Number")
+        or specs.get("Series")
+        or specs.get("Model Name")
     )
 
     # Main image

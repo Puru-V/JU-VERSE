@@ -5,22 +5,18 @@ import {
   InvestigationProgressPanel,
   ListingOverviewPanel,
   SourcesPanel,
+  SpecPolicePanel,
 } from '@/components/StatePanels';
 import { useAppStore, type NavSection } from '@/store/useAppStore';
 
 const DEFERRED_SECTIONS: Record<
-  'specs' | 'costs' | 'compare',
+  'costs' | 'compare',
   { title: string; message: string }
 > = {
-  specs: {
-    title: 'SpecPolice — Manufacturer Verification',
-    message:
-      'Specification verification against official manufacturer pages will be enabled in Phase 3. Extracted marketplace specs are shown in Overview.',
-  },
   costs: {
     title: 'AfterBuy — Ownership Cost Analysis',
     message:
-      'Long-term ownership cost modeling and usage presets will be enabled in Phase 3.',
+      'Long-term ownership cost modeling, usage presets, and cost breakdowns will be enabled in the next phase.',
   },
   compare: {
     title: 'Side-by-Side Comparison',
@@ -46,7 +42,8 @@ export function NavTabs() {
   const isInProgress =
     isSubmitting ||
     investigation?.status === 'queued' ||
-    investigation?.status === 'fetching_listing';
+    investigation?.status === 'fetching_listing' ||
+    investigation?.status === 'verifying_specs';
 
   return (
     <Tabs
@@ -81,29 +78,57 @@ export function NavTabs() {
               }
               message={parsedUrl.message}
             />
-          ) : isInProgress ? (
+          ) : (
+            <>
+              {isInProgress && (
+                <InvestigationProgressPanel investigation={investigation} />
+              )}
+
+              {(investigationError || investigation?.status === 'failed') && (
+                <ErrorPanel
+                  title="Investigation failed"
+                  message={
+                    investigationError ||
+                    investigation?.error_message ||
+                    'Unable to complete product investigation.'
+                  }
+                  onRetry={() => void retryCurrentInvestigation()}
+                />
+              )}
+
+              {investigation?.listing ? (
+                <ListingOverviewPanel
+                  investigation={investigation}
+                  onOpenSpecs={() => setActiveSection('specs')}
+                />
+              ) : (
+                !isInProgress &&
+                !investigationError &&
+                investigation?.status !== 'failed' && (
+                  <EmptyPanel
+                    title="Product detected"
+                    message={`Ready to inspect this ${parsedUrl.marketplaceLabel} listing (${parsedUrl.productId}) and verify specifications against official manufacturer sources. Click "Investigate Product" above.`}
+                  />
+                )
+              )}
+            </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="specs" className="space-y-2.5">
+          {isInProgress ? (
             <InvestigationProgressPanel investigation={investigation} />
-          ) : investigationError || investigation?.status === 'failed' ? (
-            <ErrorPanel
-              title="Investigation failed"
-              message={
-                investigationError ||
-                investigation?.error_message ||
-                'Unable to extract marketplace listing.'
-              }
-              onRetry={() => void retryCurrentInvestigation()}
-            />
-          ) : investigation?.status === 'completed' ? (
-            <ListingOverviewPanel investigation={investigation} />
+          ) : investigation?.spec_result ? (
+            <SpecPolicePanel specResult={investigation.spec_result} />
           ) : (
             <EmptyPanel
-              title="Product detected"
-              message={`Ready to fetch and extract this ${parsedUrl.marketplaceLabel} listing (${parsedUrl.productId}). Click "Investigate Product" above.`}
+              title="SpecPolice — Specification Verification"
+              message="Run an investigation on a supported product listing to compare marketplace claims against official manufacturer specifications."
             />
           )}
         </TabsContent>
 
-        {(['specs', 'costs', 'compare'] as const).map((key) => (
+        {(['costs', 'compare'] as const).map((key) => (
           <TabsContent key={key} value={key}>
             <EmptyPanel
               title={DEFERRED_SECTIONS[key].title}

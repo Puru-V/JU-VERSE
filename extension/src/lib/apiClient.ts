@@ -3,8 +3,69 @@ import type { Marketplace } from './urlParser';
 export type InvestigationStatus =
   | 'queued'
   | 'fetching_listing'
+  | 'verifying_specs'
   | 'completed'
   | 'failed';
+
+export type ClaimStatus =
+  | 'Matched'
+  | 'Contradiction'
+  | 'Ambiguous'
+  | 'Unverified';
+
+export interface ProductIdentity {
+  brand: string | null;
+  model: string | null;
+  model_number: string | null;
+  regional_variant: string | null;
+  category: string;
+  variant_match_status: 'exact' | 'mismatch_risk' | 'unknown';
+  variant_warning: string | null;
+}
+
+export interface SpecClaim {
+  attribute: string;
+  marketplace_value: string;
+  official_value: string | null;
+  status: ClaimStatus;
+  severity: 'info' | 'warning' | 'high';
+  explanation: string;
+  evidence_url: string | null;
+  evidence_snippet: string | null;
+  retrieved_at: string;
+}
+
+export interface InternalContradiction {
+  attribute: string;
+  claim_a: string;
+  claim_b: string;
+  explanation: string;
+}
+
+export interface HiddenLimitation {
+  title: string;
+  explanation: string;
+  evidence_url: string | null;
+  retrieved_at: string;
+}
+
+export interface SpecPoliceResult {
+  identity: ProductIdentity;
+  verdict: 'verified' | 'discrepancies_found' | 'partial' | 'unavailable';
+  summary: string;
+  counts: {
+    matched: number;
+    contradiction: number;
+    ambiguous: number;
+    unverified: number;
+  };
+  claims: SpecClaim[];
+  internal_contradictions: InternalContradiction[];
+  hidden_limitations: HiddenLimitation[];
+  manufacturer_cache_hit: boolean;
+  llm_provider_used: string | null;
+  verified_at: string;
+}
 
 export interface HealthResponse {
   status: 'ok';
@@ -58,7 +119,11 @@ export interface ListingSnapshot {
 export interface InvestigationSource {
   title: string;
   url: string;
-  source_type: 'marketplace_listing' | 'manufacturer_official' | 'other';
+  source_type:
+    | 'marketplace_listing'
+    | 'manufacturer_official'
+    | 'manufacturer_manual'
+    | 'other';
   marketplace: Marketplace | null;
   fetched_at: string;
 }
@@ -74,7 +139,7 @@ export interface InvestigationResponse {
   deduplicated: boolean;
   storage_backend: 'postgres' | 'memory';
   listing: ListingSnapshot | null;
-  spec_result: Record<string, unknown> | null;
+  spec_result: SpecPoliceResult | null;
   cost_result: Record<string, unknown> | null;
   sources: InvestigationSource[];
   error_code: string | null;

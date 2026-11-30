@@ -110,7 +110,38 @@ describe('apiClient', () => {
         highlights: ['48MP camera'],
         fetched_at: '2026-11-30T11:30:00Z',
       },
-      spec_result: null,
+      spec_result: {
+        identity: {
+          brand: 'Apple',
+          model: 'iPhone 15',
+          model_number: 'MTP03HN/A',
+          regional_variant: 'India (HN/A)',
+          category: 'smartphones',
+          variant_match_status: 'exact',
+          variant_warning: null,
+        },
+        verdict: 'verified',
+        summary: 'Verified 1 claim against Apple India specs.',
+        counts: { matched: 1, contradiction: 0, ambiguous: 0, unverified: 0 },
+        claims: [
+          {
+            attribute: 'Storage',
+            marketplace_value: '128 GB',
+            official_value: '128 GB, 256 GB, 512 GB',
+            status: 'Matched',
+            severity: 'info',
+            explanation: 'Marketplace storage matches official Apple specs.',
+            evidence_url: 'https://www.apple.com/in/iphone-15/specs/',
+            evidence_snippet: 'Capacity: 128 GB, 256 GB, 512 GB',
+            retrieved_at: '2026-11-30T11:30:01Z',
+          },
+        ],
+        internal_contradictions: [],
+        hidden_limitations: [],
+        manufacturer_cache_hit: false,
+        llm_provider_used: null,
+        verified_at: '2026-11-30T11:30:01Z',
+      },
       cost_result: null,
       sources: [
         {
@@ -140,7 +171,8 @@ describe('apiClient', () => {
       mockFetch,
     );
     expect(created.id).toBe('inv-123');
-    expect(created.spec_result).toBeNull();
+    expect(created.spec_result?.verdict).toBe('verified');
+    expect(created.spec_result?.claims[0].status).toBe('Matched');
     expect(created.cost_result).toBeNull();
 
     const polled = await getInvestigation(

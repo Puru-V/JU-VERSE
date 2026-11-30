@@ -41,6 +41,43 @@ class ScrapingdogAccountStatus:
     message: str | None = None
 
 
+@dataclass(frozen=True)
+class GoogleSearchResult:
+    title: str
+    link: str
+    snippet: str = ""
+    position: int | None = None
+
+
+def _flatten_chatgpt_content(content: Any) -> str:
+    """Flatten Scrapingdog ChatGPT assistant blocks (paragraphs, code blocks, lists) to text."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                for key in ("text", "code", "content", "value"):
+                    val = block.get(key)
+                    if isinstance(val, str) and val.strip():
+                        parts.append(val)
+                items = block.get("items")
+                if isinstance(items, list):
+                    for item in items:
+                        flattened = _flatten_chatgpt_content(item)
+                        if flattened:
+                            parts.append(flattened)
+        return "\n".join(parts)
+    if isinstance(content, dict):
+        for key in ("text", "code", "content", "answer", "response"):
+            val = content.get(key)
+            if val:
+                return _flatten_chatgpt_content(val)
+    return ""
+
+
 class ScrapingdogClient:
     """
     Configurable async HTTPX client for future Scrapingdog API integrations.
@@ -62,6 +99,16 @@ class ScrapingdogClient:
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
         self.scrape_call_count: int = 0
+        self.google_search_call_count: int = 0
+        self.chatgpt_call_count: int = 0
+
+    @property
+    def total_api_calls(self) -> int:
+        return (
+            self.scrape_call_count
+            + self.google_search_call_count
+            + self.chatgpt_call_count
+        )
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None) -> ScrapingdogClient:
@@ -190,6 +237,121 @@ class ScrapingdogClient:
         if not html or not html.strip():
             raise ScrapingdogError("Scrapingdog returned an empty response body.")
         return html
+
+    async def google_search(
+        self,
+        query: str,
+        *,
+        country: str = "in",
+        domain: str = "google.co.in",
+        page: int = 0,
+    ) -> list[GoogleSearchResult]:
+        """Search Google via Scrapingdog /google API (5 credits/call)."""
+        if not self._api_key:
+            raise ScrapingdogNotConfiguredError(
+                "SCRAPINGDOG_API_KEY is not configured in backend/.env."
+            )
+
+        self.google_search_call_count += 1
+        response = await self._request_json(
+            "GET",
+            "/google",
+            params={
+                "api_key": self._api_key,
+                "query": query,
+                "country": country,
+                "domain": domain,
+                "page": page,
+            },
+        )
+        if response.status_code != 200:
+            raise ScrapingdogError(
+                f"Scrapingdog Google Search failed (HTTP {response.status_code})."
+            )
+
+        data = response.json()
+        raw_results = data.get("organic_results") or []
+        results: list[GoogleSearchResult] = []
+        for idx, item in enumerate(raw_results):
+            if not isinstance(item, dict):
+                continue
+            link = str(item.get("link") or "").strip()
+            title = str(item.get("title") or "").strip()
+            snippet = str(item.get("snippet") or "").strip()
+            if link:
+                results.append(
+                    GoogleSearchResult(
+                        title=title or link,
+                        link=link,
+                        snippet=snippet,
+                        position=item.get("rank") or (idx + 1),
+                    )
+                )
+        return results
+
+    async def query_chatgpt(
+        self,
+        prompt: str,
+        *,
+        timeout_seconds: float = 15.0,
+    ) -> str:
+        """
+        Query Scrapingdog ChatGPT Scraper API (/chatgpt/, 10 credits/call).
+        Uses a single bounded attempt (no retries) so slow ChatGPT responses
+        never starve the overall investigation timeout.
+        """
+        if not self._api_key:
+            raise ScrapingdogNotConfiguredError(
+                "SCRAPINGDOG_API_KEY is not configured in backend/.env."
+            )
+
+        self.chatgpt_call_count += 1
+        client = self._ensure_client()
+        try:
+            response = await client.get(
+                "/chatgpt/",
+                params={
+                    "api_key": self._api_key,
+                    "prompt": prompt,
+                },
+                timeout=httpx.Timeout(timeout_seconds),
+            )
+        except httpx.TimeoutException as exc:
+            raise ScrapingdogError(
+                f"Scrapingdog ChatGPT timed out after {timeout_seconds:.0f}s."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ScrapingdogError(
+                f"Scrapingdog ChatGPT transport error ({exc.__class__.__name__})."
+            ) from exc
+
+        if response.status_code != 200:
+            raise ScrapingdogError(
+                f"Scrapingdog ChatGPT API failed (HTTP {response.status_code})."
+            )
+
+        data = response.json()
+        # Standard Scrapingdog ChatGPT response: {"conversation": [{"role": "assistant", "content": [...]}]}
+        conversation = data.get("conversation")
+        if isinstance(conversation, list):
+            assistant_chunks: list[str] = []
+            for turn in conversation:
+                if isinstance(turn, dict) and turn.get("role") == "assistant":
+                    text = _flatten_chatgpt_content(turn.get("content"))
+                    if text.strip():
+                        assistant_chunks.append(text.strip())
+            if assistant_chunks:
+                return "\n".join(assistant_chunks)
+
+        # Fallback response shapes
+        for key in ("markdown", "answer", "response", "text", "output"):
+            val = data.get(key)
+            if val:
+                flattened = _flatten_chatgpt_content(val)
+                if flattened.strip():
+                    return flattened.strip()
+
+        raise ScrapingdogError("Scrapingdog ChatGPT API returned no assistant content.")
 
 
 async def _cli_check() -> int:
