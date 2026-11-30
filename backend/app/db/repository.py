@@ -12,9 +12,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.db.models import Investigation, Product
 
 InvestigationStatus = Literal[
-    "queued", "fetching_listing", "verifying_specs", "completed", "failed"
+    "queued",
+    "fetching_listing",
+    "verifying_specs",
+    "estimating_costs",
+    "completed",
+    "failed",
 ]
-IN_PROGRESS_STATUSES = ("queued", "fetching_listing", "verifying_specs")
+IN_PROGRESS_STATUSES = (
+    "queued",
+    "fetching_listing",
+    "verifying_specs",
+    "estimating_costs",
+)
 
 
 def utcnow() -> datetime:
@@ -80,6 +90,14 @@ class InvestigationStore(Protocol):
         sources: list[dict[str, Any]],
     ) -> InvestigationRecord | None: ...
 
+    async def mark_estimating_costs(
+        self,
+        investigation_id: str,
+        *,
+        spec_result: dict[str, Any] | None,
+        sources: list[dict[str, Any]],
+    ) -> InvestigationRecord | None: ...
+
     async def mark_completed(
         self,
         investigation_id: str,
@@ -88,6 +106,14 @@ class InvestigationStore(Protocol):
         sources: list[dict[str, Any]],
         ttl_hours: int,
         spec_result: dict[str, Any] | None = None,
+        cost_result: dict[str, Any] | None = None,
+    ) -> InvestigationRecord | None: ...
+
+    async def update_cost_result(
+        self,
+        investigation_id: str,
+        *,
+        cost_result: dict[str, Any],
     ) -> InvestigationRecord | None: ...
 
     async def mark_failed(
@@ -230,8 +256,26 @@ class InMemoryInvestigationStore:
             if rec is None:
                 return None
             rec.status = "verifying_specs"
-            rec.progress_pct = 65
+            rec.progress_pct = 55
             rec.listing_snapshot = listing_snapshot
+            rec.sources = sources
+            rec.updated_at = utcnow()
+            return rec
+
+    async def mark_estimating_costs(
+        self,
+        investigation_id: str,
+        *,
+        spec_result: dict[str, Any] | None,
+        sources: list[dict[str, Any]],
+    ) -> InvestigationRecord | None:
+        async with self._lock:
+            rec = self._records.get(investigation_id)
+            if rec is None:
+                return None
+            rec.status = "estimating_costs"
+            rec.progress_pct = 85
+            rec.spec_result = spec_result
             rec.sources = sources
             rec.updated_at = utcnow()
             return rec
@@ -244,6 +288,7 @@ class InMemoryInvestigationStore:
         sources: list[dict[str, Any]],
         ttl_hours: int,
         spec_result: dict[str, Any] | None = None,
+        cost_result: dict[str, Any] | None = None,
     ) -> InvestigationRecord | None:
         async with self._lock:
             rec = self._records.get(investigation_id)
@@ -254,13 +299,27 @@ class InMemoryInvestigationStore:
             rec.progress_pct = 100
             rec.listing_snapshot = listing_snapshot
             rec.spec_result = spec_result
-            rec.cost_result = None
+            rec.cost_result = cost_result
             rec.sources = sources
             rec.error_code = None
             rec.error_message = None
             rec.completed_at = now
             rec.updated_at = now
             rec.expires_at = now + timedelta(hours=ttl_hours)
+            return rec
+
+    async def update_cost_result(
+        self,
+        investigation_id: str,
+        *,
+        cost_result: dict[str, Any],
+    ) -> InvestigationRecord | None:
+        async with self._lock:
+            rec = self._records.get(investigation_id)
+            if rec is None:
+                return None
+            rec.cost_result = cost_result
+            rec.updated_at = utcnow()
             return rec
 
     async def mark_failed(
@@ -473,8 +532,29 @@ class PostgresInvestigationStore:
             if row is None:
                 return None
             row.status = "verifying_specs"
-            row.progress_pct = 65
+            row.progress_pct = 55
             row.listing_snapshot = listing_snapshot
+            row.sources = sources
+            row.updated_at = utcnow()
+            await session.commit()
+            await session.refresh(row)
+            return _orm_to_record(row)
+
+    async def mark_estimating_costs(
+        self,
+        investigation_id: str,
+        *,
+        spec_result: dict[str, Any] | None,
+        sources: list[dict[str, Any]],
+    ) -> InvestigationRecord | None:
+        inv_uuid = uuid.UUID(investigation_id)
+        async with self._session_factory() as session:
+            row = await session.get(Investigation, inv_uuid)
+            if row is None:
+                return None
+            row.status = "estimating_costs"
+            row.progress_pct = 85
+            row.spec_result = spec_result
             row.sources = sources
             row.updated_at = utcnow()
             await session.commit()
@@ -489,6 +569,7 @@ class PostgresInvestigationStore:
         sources: list[dict[str, Any]],
         ttl_hours: int,
         spec_result: dict[str, Any] | None = None,
+        cost_result: dict[str, Any] | None = None,
     ) -> InvestigationRecord | None:
         inv_uuid = uuid.UUID(investigation_id)
         async with self._session_factory() as session:
@@ -500,7 +581,7 @@ class PostgresInvestigationStore:
             row.progress_pct = 100
             row.listing_snapshot = listing_snapshot
             row.spec_result = spec_result
-            row.cost_result = None
+            row.cost_result = cost_result
             row.sources = sources
             row.error_code = None
             row.error_message = None
@@ -522,6 +603,26 @@ class PostgresInvestigationStore:
                     product.image_url = listing_snapshot.get("image_url")
                     product.updated_at = now
 
+            await session.commit()
+            await session.refresh(row)
+            return _orm_to_record(row)
+
+    async def update_cost_result(
+        self,
+        investigation_id: str,
+        *,
+        cost_result: dict[str, Any],
+    ) -> InvestigationRecord | None:
+        try:
+            inv_uuid = uuid.UUID(investigation_id)
+        except ValueError:
+            return None
+        async with self._session_factory() as session:
+            row = await session.get(Investigation, inv_uuid)
+            if row is None:
+                return None
+            row.cost_result = cost_result
+            row.updated_at = utcnow()
             await session.commit()
             await session.refresh(row)
             return _orm_to_record(row)

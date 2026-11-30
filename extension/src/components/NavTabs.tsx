@@ -1,4 +1,5 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { CostsPanel } from '@/components/CostsPanel';
 import {
   EmptyPanel,
   ErrorPanel,
@@ -9,22 +10,6 @@ import {
 } from '@/components/StatePanels';
 import { useAppStore, type NavSection } from '@/store/useAppStore';
 
-const DEFERRED_SECTIONS: Record<
-  'costs' | 'compare',
-  { title: string; message: string }
-> = {
-  costs: {
-    title: 'AfterBuy — Ownership Cost Analysis',
-    message:
-      'Long-term ownership cost modeling, usage presets, and cost breakdowns will be enabled in the next phase.',
-  },
-  compare: {
-    title: 'Side-by-Side Comparison',
-    message:
-      'Product comparison across investigated listings will be enabled in a subsequent phase.',
-  },
-};
-
 export function NavTabs() {
   const activeSection = useAppStore((s) => s.activeSection);
   const setActiveSection = useAppStore((s) => s.setActiveSection);
@@ -34,16 +19,19 @@ export function NavTabs() {
   const checkBackendStatus = useAppStore((s) => s.checkBackendStatus);
   const investigation = useAppStore((s) => s.investigation);
   const isSubmitting = useAppStore((s) => s.isSubmitting);
+  const isRecalculatingCosts = useAppStore((s) => s.isRecalculatingCosts);
   const investigationError = useAppStore((s) => s.investigationError);
   const retryCurrentInvestigation = useAppStore(
     (s) => s.retryCurrentInvestigation,
   );
+  const selectUsagePreset = useAppStore((s) => s.selectUsagePreset);
 
   const isInProgress =
     isSubmitting ||
     investigation?.status === 'queued' ||
     investigation?.status === 'fetching_listing' ||
-    investigation?.status === 'verifying_specs';
+    investigation?.status === 'verifying_specs' ||
+    investigation?.status === 'estimating_costs';
 
   return (
     <Tabs
@@ -100,6 +88,7 @@ export function NavTabs() {
                 <ListingOverviewPanel
                   investigation={investigation}
                   onOpenSpecs={() => setActiveSection('specs')}
+                  onOpenCosts={() => setActiveSection('costs')}
                 />
               ) : (
                 !isInProgress &&
@@ -128,14 +117,29 @@ export function NavTabs() {
           )}
         </TabsContent>
 
-        {(['costs', 'compare'] as const).map((key) => (
-          <TabsContent key={key} value={key}>
-            <EmptyPanel
-              title={DEFERRED_SECTIONS[key].title}
-              message={DEFERRED_SECTIONS[key].message}
+        <TabsContent value="costs" className="space-y-2.5">
+          {isInProgress ? (
+            <InvestigationProgressPanel investigation={investigation} />
+          ) : investigation?.cost_result ? (
+            <CostsPanel
+              costResult={investigation.cost_result}
+              isUpdating={isRecalculatingCosts}
+              onSelectPreset={(preset) => void selectUsagePreset(preset)}
             />
-          </TabsContent>
-        ))}
+          ) : (
+            <EmptyPanel
+              title="AfterBuy — Ownership Cost Analysis"
+              message="Run an investigation on a supported product listing to calculate 1-year, 3-year, and 5-year ownership costs with usage presets."
+            />
+          )}
+        </TabsContent>
+
+        <TabsContent value="compare">
+          <EmptyPanel
+            title="Side-by-Side Comparison"
+            message="Product comparison across investigated listings will be enabled in Phase 4."
+          />
+        </TabsContent>
 
         <TabsContent value="sources">
           <SourcesPanel sources={investigation?.sources ?? []} />

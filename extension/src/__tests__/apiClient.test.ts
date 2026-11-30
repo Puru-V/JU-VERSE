@@ -5,6 +5,7 @@ import {
   fetchHealth,
   fetchSystemStatus,
   getInvestigation,
+  recalculateInvestigationCosts,
   retryInvestigation,
   validateProductOnBackend,
 } from '@/lib/apiClient';
@@ -188,5 +189,20 @@ describe('apiClient', () => {
       mockFetch,
     );
     expect(retried.status).toBe('completed');
+
+    const recalc = await recalculateInvestigationCosts(
+      'http://localhost:8000',
+      'inv-123',
+      'heavy',
+      mockFetch,
+    );
+    expect(recalc.id).toBe('inv-123');
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      'http://localhost:8000/api/v1/investigations/inv-123/costs',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ preset: 'heavy' }),
+      }),
+    );
   });
 });

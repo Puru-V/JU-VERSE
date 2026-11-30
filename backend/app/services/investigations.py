@@ -21,6 +21,8 @@ from app.db.repository import (
     PostgresInvestigationStore,
 )
 from app.db.session import get_session_factory
+from app.schemas.afterbuy import UsagePresetId
+from app.services.afterbuy import AfterBuyService
 from app.services.listing_parser import ListingParseError, parse_marketplace_html
 from app.services.manufacturer_discovery import ManufacturerDiscoveryService
 from app.services.specpolice import SpecPoliceService
@@ -58,6 +60,7 @@ class InvestigationService:
         store: InvestigationStore,
         scrapingdog_client: ScrapingdogClient,
         specpolice_service: SpecPoliceService | None = None,
+        afterbuy_service: AfterBuyService | None = None,
         cache_store: CacheStore | None = None,
         ttl_hours: int = 24,
         timeout_seconds: float = 90.0,
@@ -66,6 +69,7 @@ class InvestigationService:
         self._scrapingdog = scrapingdog_client
         self._cache_store = cache_store or InMemoryCacheStore()
         self._specpolice = specpolice_service
+        self._afterbuy = afterbuy_service
         self._ttl_hours = ttl_hours
         self._timeout_seconds = timeout_seconds
         self._tasks: set[asyncio.Task[None]] = set()
@@ -95,10 +99,12 @@ class InvestigationService:
             discovery_service=discovery,
             llm_adapter=llm_adapter,
         )
+        afterbuy = AfterBuyService()
         return cls(
             store=store,
             scrapingdog_client=client,
             specpolice_service=specpolice,
+            afterbuy_service=afterbuy,
             cache_store=cache_store,
             ttl_hours=cfg.investigation_ttl_hours,
             timeout_seconds=cfg.investigation_timeout_seconds,
@@ -188,6 +194,44 @@ class InvestigationService:
             )
 
         return await self.start_or_reuse(existing.canonical_url, force_refresh=True)
+
+    async def recalculate_costs(
+        self,
+        investigation_id: str,
+        *,
+        preset: UsagePresetId = "moderate",
+        electricity_tariff_inr: float | None = None,
+    ) -> InvestigationOutcome | None:
+        """
+        Recalculate AfterBuy ownership costs for an existing investigation using
+        a new usage preset or electricity tariff. Spends 0 Scrapingdog/LLM calls.
+        """
+        existing = await self._store.get_by_id(
+            investigation_id,
+            stale_after_seconds=self._timeout_seconds,
+        )
+        if existing is None or existing.listing_snapshot is None:
+            return None
+
+        engine = self._afterbuy or AfterBuyService()
+        cost_result = engine.estimate(
+            listing_snapshot=existing.listing_snapshot,
+            spec_result=existing.spec_result,
+            preset=preset,
+            electricity_tariff_inr=electricity_tariff_inr,
+        )
+        updated = await self._store.update_cost_result(
+            investigation_id,
+            cost_result=cost_result.model_dump(mode="json"),
+        )
+        if updated is None:
+            return None
+        return InvestigationOutcome(
+            record=updated,
+            reused=False,
+            deduplicated=False,
+            storage_backend=self._store.backend_name,
+        )
 
     def _spawn_job(
         self,
@@ -333,6 +377,7 @@ class InvestigationService:
         listing_snapshot = extracted.to_snapshot()
 
         # Stage 2: Phase 3A SpecPolice verification (if enabled on service)
+        spec_result_obj = None
         spec_result_dict = None
         if self._specpolice is not None:
             await self._store.mark_verifying_specs(
@@ -340,12 +385,27 @@ class InvestigationService:
                 listing_snapshot=listing_snapshot,
                 sources=sources,
             )
-            spec_result, official_sources = await self._specpolice.verify_listing(
+            spec_result_obj, official_sources = await self._specpolice.verify_listing(
                 extracted,
                 force_refresh=False,
             )
-            spec_result_dict = spec_result.model_dump(mode="json")
+            spec_result_dict = spec_result_obj.model_dump(mode="json")
             sources.extend(official_sources)
+
+        # Stage 3: Phase 3B AfterBuy ownership cost analysis (if enabled on service)
+        cost_result_dict = None
+        if self._afterbuy is not None:
+            await self._store.mark_estimating_costs(
+                investigation_id,
+                spec_result=spec_result_dict,
+                sources=sources,
+            )
+            cost_result_obj = self._afterbuy.estimate(
+                listing_snapshot=listing_snapshot,
+                spec_result=spec_result_obj or spec_result_dict,
+                preset="moderate",
+            )
+            cost_result_dict = cost_result_obj.model_dump(mode="json")
 
         await self._store.mark_completed(
             investigation_id,
@@ -353,4 +413,5 @@ class InvestigationService:
             sources=sources,
             ttl_hours=self._ttl_hours,
             spec_result=spec_result_dict,
+            cost_result=cost_result_dict,
         )

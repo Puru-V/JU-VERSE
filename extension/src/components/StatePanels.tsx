@@ -113,11 +113,13 @@ export function InvestigationProgressPanel({
   const status = investigation?.status ?? 'queued';
   const progress = investigation?.progress_pct ?? 10;
   const label =
-    status === 'verifying_specs'
-      ? 'Verifying specs against official manufacturer...'
-      : status === 'fetching_listing'
-        ? 'Fetching marketplace product listing...'
-        : 'Queued investigation job...';
+    status === 'estimating_costs'
+      ? 'Calculating long-term ownership costs...'
+      : status === 'verifying_specs'
+        ? 'Verifying specs against official manufacturer...'
+        : status === 'fetching_listing'
+          ? 'Fetching marketplace product listing...'
+          : 'Queued investigation job...';
 
   return (
     <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-800 space-y-2">
@@ -148,9 +150,11 @@ export function InvestigationProgressPanel({
 export function ListingOverviewPanel({
   investigation,
   onOpenSpecs,
+  onOpenCosts,
 }: {
   investigation: InvestigationResponse;
   onOpenSpecs?: () => void;
+  onOpenCosts?: () => void;
 }) {
   const listing = investigation.listing;
   if (!listing) {
@@ -163,6 +167,7 @@ export function ListingOverviewPanel({
   }
 
   const sp = investigation.spec_result;
+  const cost = investigation.cost_result;
   const specEntries = Object.entries(listing.specs).slice(0, 8);
 
   return (
@@ -207,6 +212,49 @@ export function ListingOverviewPanel({
                 className="shrink-0 font-medium text-zinc-900 underline hover:text-zinc-700 cursor-pointer"
               >
                 Inspect Specs
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {cost && (
+        <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-zinc-900">AfterBuy TCO</span>
+            <Badge variant="secondary">{cost.selected_preset} usage</Badge>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+            <div>
+              <div className="text-[10px] text-zinc-500">3-Year TCO</div>
+              <div className="font-semibold text-zinc-900">
+                {formatInr(cost.year_3_total_inr)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-500">3-Yr Ongoing</div>
+              <div className="font-semibold text-emerald-800">
+                +{formatInr(cost.ongoing_3yr_inr)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-500">Effective / mo</div>
+              <div className="font-semibold text-zinc-900">
+                {formatInr(cost.monthly_effective_3yr_inr)}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 border-t border-zinc-200 pt-1.5 text-[11px]">
+            <p className="truncate text-zinc-600">{cost.cost_driver_summary}</p>
+            {onOpenCosts && (
+              <button
+                type="button"
+                onClick={onOpenCosts}
+                className="shrink-0 font-medium text-zinc-900 underline hover:text-zinc-700 cursor-pointer"
+              >
+                Inspect Costs
               </button>
             )}
           </div>

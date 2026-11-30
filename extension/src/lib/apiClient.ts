@@ -4,8 +4,67 @@ export type InvestigationStatus =
   | 'queued'
   | 'fetching_listing'
   | 'verifying_specs'
+  | 'estimating_costs'
   | 'completed'
   | 'failed';
+
+export type UsagePresetId = 'light' | 'moderate' | 'heavy';
+export type InputSourceType =
+  | 'listing_price'
+  | 'specpolice_finding'
+  | 'india_benchmark';
+
+export interface UsagePresetOption {
+  id: UsagePresetId;
+  label: string;
+  description: string;
+  parameters: Record<string, number | string>;
+}
+
+export interface CostLineItem {
+  category: 'upfront' | 'accessories' | 'consumables' | 'energy' | 'maintenance';
+  label: string;
+  year_1_inr: number;
+  year_3_inr: number;
+  year_5_inr: number;
+  source_type: InputSourceType;
+  note: string;
+}
+
+export interface YearlyCostPoint {
+  year: number;
+  label: string;
+  upfront_inr: number;
+  ongoing_inr: number;
+  cumulative_inr: number;
+}
+
+export interface CostAssumption {
+  key: string;
+  value: string;
+  source_type: InputSourceType;
+  note: string;
+}
+
+export interface AfterBuyResult {
+  category: string;
+  currency: 'INR';
+  selected_preset: UsagePresetId;
+  available_presets: UsagePresetOption[];
+  upfront_price_inr: number | null;
+  missing_essentials_inr: number;
+  year_1_total_inr: number;
+  year_3_total_inr: number;
+  year_5_total_inr: number;
+  ongoing_3yr_inr: number;
+  ongoing_5yr_inr: number;
+  monthly_effective_3yr_inr: number;
+  cost_driver_summary: string;
+  breakdown: CostLineItem[];
+  yearly_projection: YearlyCostPoint[];
+  assumptions: CostAssumption[];
+  computed_at: string;
+}
 
 export type ClaimStatus =
   | 'Matched'
@@ -140,7 +199,7 @@ export interface InvestigationResponse {
   storage_backend: 'postgres' | 'memory';
   listing: ListingSnapshot | null;
   spec_result: SpecPoliceResult | null;
-  cost_result: Record<string, unknown> | null;
+  cost_result: AfterBuyResult | null;
   sources: InvestigationSource[];
   error_code: string | null;
   error_message: string | null;
@@ -275,6 +334,23 @@ export function retryInvestigation(
     baseUrl,
     `/api/v1/investigations/${encodeURIComponent(investigationId)}/retry`,
     { method: 'POST' },
+    fetchImpl,
+  );
+}
+
+export function recalculateInvestigationCosts(
+  baseUrl: string,
+  investigationId: string,
+  preset: UsagePresetId,
+  fetchImpl: typeof fetch = fetch,
+): Promise<InvestigationResponse> {
+  return requestJson<InvestigationResponse>(
+    baseUrl,
+    `/api/v1/investigations/${encodeURIComponent(investigationId)}/costs`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ preset }),
+    },
     fetchImpl,
   );
 }

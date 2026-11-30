@@ -4,9 +4,11 @@ import {
   createInvestigation,
   fetchSystemStatus,
   getInvestigation,
+  recalculateInvestigationCosts,
   retryInvestigation,
   type InvestigationResponse,
   type SystemStatusResponse,
+  type UsagePresetId,
 } from '@/lib/apiClient';
 import {
   DEFAULT_BACKEND_URL,
@@ -24,7 +26,8 @@ function isActiveStatus(status: InvestigationResponse['status']): boolean {
   return (
     status === 'queued' ||
     status === 'fetching_listing' ||
-    status === 'verifying_specs'
+    status === 'verifying_specs' ||
+    status === 'estimating_costs'
   );
 }
 
@@ -55,6 +58,7 @@ interface AppState {
 
   investigation: InvestigationResponse | null;
   isSubmitting: boolean;
+  isRecalculatingCosts: boolean;
   investigationError: string | null;
 
   init: () => Promise<void>;
@@ -65,6 +69,7 @@ interface AppState {
   checkBackendStatus: () => Promise<void>;
   investigateCurrentProduct: (forceRefresh?: boolean) => Promise<void>;
   retryCurrentInvestigation: () => Promise<void>;
+  selectUsagePreset: (preset: UsagePresetId) => Promise<void>;
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -131,6 +136,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     investigation: null,
     isSubmitting: false,
+    isRecalculatingCosts: false,
     investigationError: null,
 
     init: async () => {
@@ -263,6 +269,34 @@ export const useAppStore = create<AppState>((set, get) => {
             : 'Failed to retry investigation.';
         set({
           isSubmitting: false,
+          investigationError: message,
+        });
+      }
+    },
+
+    selectUsagePreset: async (preset: UsagePresetId) => {
+      const { investigation, backendUrl, isRecalculatingCosts } = get();
+      if (!investigation || isRecalculatingCosts) return;
+      if (investigation.cost_result?.selected_preset === preset) return;
+
+      set({ isRecalculatingCosts: true, investigationError: null });
+      try {
+        const updated = await recalculateInvestigationCosts(
+          backendUrl,
+          investigation.id,
+          preset,
+        );
+        set({
+          investigation: updated,
+          isRecalculatingCosts: false,
+        });
+      } catch (err) {
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Failed to recalculate ownership costs.';
+        set({
+          isRecalculatingCosts: false,
           investigationError: message,
         });
       }

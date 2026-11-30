@@ -5,11 +5,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.afterbuy import AfterBuyResult
 from app.schemas.specpolice import SpecPoliceResult
 from app.services.url_validator import Marketplace
 
 InvestigationStatus = Literal[
-    "queued", "fetching_listing", "verifying_specs", "completed", "failed"
+    "queued",
+    "fetching_listing",
+    "verifying_specs",
+    "estimating_costs",
+    "completed",
+    "failed",
 ]
 
 
@@ -57,9 +63,9 @@ class InvestigationResponse(BaseModel):
     deduplicated: bool = False
     storage_backend: Literal["postgres", "memory"]
     listing: ListingSnapshot | None = None
-    # Populated in Phase 3A (SpecPolice); cost_result remains null until Phase 3B (AfterBuy)
+    # Populated in Phase 3A (SpecPolice) and Phase 3B (AfterBuy)
     spec_result: SpecPoliceResult | None = None
-    cost_result: dict[str, Any] | None = None
+    cost_result: AfterBuyResult | None = None
     sources: list[InvestigationSource] = Field(default_factory=list)
     error_code: str | None = None
     error_message: str | None = None

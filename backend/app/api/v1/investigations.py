@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
+from app.schemas.afterbuy import AfterBuyResult, RecalculateCostsRequest
 from app.schemas.investigations import (
     CreateInvestigationRequest,
     InvestigationResponse,
@@ -37,6 +38,11 @@ def _to_response(outcome: InvestigationOutcome) -> InvestigationResponse:
         if rec.spec_result
         else None
     )
+    cost_result = (
+        AfterBuyResult.model_validate(rec.cost_result)
+        if rec.cost_result
+        else None
+    )
     sources = [InvestigationSource.model_validate(s) for s in rec.sources]
     return InvestigationResponse(
         id=rec.id,
@@ -50,7 +56,7 @@ def _to_response(outcome: InvestigationOutcome) -> InvestigationResponse:
         storage_backend=outcome.storage_backend,  # type: ignore[arg-type]
         listing=listing,
         spec_result=spec_result,
-        cost_result=rec.cost_result,
+        cost_result=cost_result,
         sources=sources,
         error_code=rec.error_code,
         error_message=rec.error_message,
@@ -117,4 +123,25 @@ async def retry_investigation(
     response.status_code = (
         status.HTTP_200_OK if outcome.deduplicated else status.HTTP_202_ACCEPTED
     )
+    return _to_response(outcome)
+
+
+@router.post("/{investigation_id}/costs", response_model=InvestigationResponse)
+async def recalculate_investigation_costs(
+    investigation_id: str,
+    payload: RecalculateCostsRequest,
+    request: Request,
+) -> InvestigationResponse:
+    """Instant, 0-credit AfterBuy recalculation when toggling Light/Moderate/Heavy presets."""
+    service = _get_service(request)
+    outcome = await service.recalculate_costs(
+        investigation_id,
+        preset=payload.preset,
+        electricity_tariff_inr=payload.electricity_tariff_inr,
+    )
+    if outcome is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Completed investigation with listing data not found.",
+        )
     return _to_response(outcome)
