@@ -209,6 +209,74 @@ export interface InvestigationResponse {
   expires_at: string | null;
 }
 
+export interface RecentInvestigationItem {
+  investigation_id: string;
+  marketplace: Marketplace;
+  listing_id: string;
+  canonical_url: string;
+  title: string;
+  brand: string | null;
+  category: string;
+  category_available?: boolean;
+  price_available: boolean;
+  cost_basis_note: string | null;
+  upfront_price_inr: number | null;
+  year_3_tco_inr: number | null;
+  spec_verdict: string | null;
+  completed_at: string | null;
+}
+
+export interface CompareSourceLink {
+  title: string;
+  url: string;
+  source_type: string;
+}
+
+export interface CompareItemSummary {
+  investigation_id: string;
+  short_label: string;
+  marketplace: Marketplace;
+  listing_id: string;
+  canonical_url: string;
+  title: string;
+  brand: string | null;
+  category: string;
+  price_available: boolean;
+  cost_basis_note: string | null;
+  upfront_price_inr: number | null;
+  year_1_tco_inr: number;
+  year_3_tco_inr: number;
+  year_5_tco_inr: number;
+  ongoing_3yr_inr: number;
+  monthly_effective_3yr_inr: number;
+  spec_verdict: string;
+  matched_claims: number;
+  contradiction_claims: number;
+  hidden_limitations_count: number;
+  sources?: CompareSourceLink[];
+}
+
+export interface CompareRow {
+  metric: string;
+  values: Record<string, string>;
+  winner_id: string | null;
+}
+
+export interface CompareResponse {
+  preset: UsagePresetId;
+  category?: string;
+  currency: 'INR';
+  items: CompareItemSummary[];
+  rows: CompareRow[];
+  key_spec_rows?: CompareRow[];
+  detail_rows?: CompareRow[];
+  full_spec_rows?: CompareRow[];
+  lowest_upfront_id: string | null;
+  lowest_3yr_tco_id: string | null;
+  most_verified_id: string | null;
+  takeaway: string;
+}
+
 export class ApiClientError extends Error {
   statusCode?: number;
 
@@ -350,6 +418,36 @@ export function recalculateInvestigationCosts(
     {
       method: 'POST',
       body: JSON.stringify({ preset }),
+    },
+    fetchImpl,
+  );
+}
+
+export function fetchRecentInvestigations(
+  baseUrl: string,
+  limit = 20,
+  fetchImpl: typeof fetch = fetch,
+): Promise<RecentInvestigationItem[]> {
+  return requestJson<RecentInvestigationItem[]>(
+    baseUrl,
+    `/api/v1/investigations/recent?limit=${limit}`,
+    { method: 'GET' },
+    fetchImpl,
+  );
+}
+
+export function compareInvestigations(
+  baseUrl: string,
+  investigationIds: string[],
+  preset: UsagePresetId = 'moderate',
+  fetchImpl: typeof fetch = fetch,
+): Promise<CompareResponse> {
+  return requestJson<CompareResponse>(
+    baseUrl,
+    '/api/v1/investigations/compare',
+    {
+      method: 'POST',
+      body: JSON.stringify({ investigation_ids: investigationIds, preset }),
     },
     fetchImpl,
   );

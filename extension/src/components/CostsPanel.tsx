@@ -71,17 +71,23 @@ export function CostsPanel({
           <div className="rounded border border-zinc-200 bg-zinc-50 p-2">
             <div className="text-[10px] text-zinc-500">Upfront</div>
             <div className="font-semibold text-zinc-900">
-              {formatInr(costResult.upfront_price_inr)}
+              {costResult.upfront_price_inr !== null
+                ? formatInr(costResult.upfront_price_inr)
+                : 'Price unavailable'}
             </div>
           </div>
           <div className="rounded border border-zinc-900 bg-zinc-900 p-2 text-white">
-            <div className="text-[10px] text-zinc-300">3-Year TCO</div>
+            <div className="text-[10px] text-zinc-300">
+              {costResult.upfront_price_inr !== null ? '3-Year TCO' : '3-Yr Running'}
+            </div>
             <div className="font-semibold">
               {formatInr(costResult.year_3_total_inr)}
             </div>
           </div>
           <div className="rounded border border-zinc-200 bg-zinc-50 p-2">
-            <div className="text-[10px] text-zinc-500">5-Year TCO</div>
+            <div className="text-[10px] text-zinc-500">
+              {costResult.upfront_price_inr !== null ? '5-Year TCO' : '5-Yr Running'}
+            </div>
             <div className="font-semibold text-zinc-900">
               {formatInr(costResult.year_5_total_inr)}
             </div>

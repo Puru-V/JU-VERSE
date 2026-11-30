@@ -3,6 +3,11 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from app.schemas.afterbuy import AfterBuyResult, RecalculateCostsRequest
+from app.schemas.compare import (
+    CompareRequest,
+    CompareResponse,
+    RecentInvestigationItem,
+)
 from app.schemas.investigations import (
     CreateInvestigationRequest,
     InvestigationResponse,
@@ -90,6 +95,40 @@ async def create_investigation(
         else status.HTTP_202_ACCEPTED
     )
     return _to_response(outcome)
+
+
+@router.get("/recent", response_model=list[RecentInvestigationItem])
+async def list_recent_investigations(
+    request: Request,
+    limit: int = 20,
+) -> list[RecentInvestigationItem]:
+    """List latest completed investigations (deduplicated per product) for side-by-side comparison."""
+    service = _get_service(request)
+    return await service.list_recent(limit=max(1, min(limit, 50)))
+
+
+@router.post("/compare", response_model=CompareResponse)
+async def compare_investigations(
+    payload: CompareRequest,
+    request: Request,
+) -> CompareResponse:
+    """Compare 2–3 investigated products side by side under a shared usage preset (0 API calls)."""
+    service = _get_service(request)
+    try:
+        return await service.compare_investigations(
+            payload.investigation_ids,
+            preset=payload.preset,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
 
 
 @router.get("/{investigation_id}", response_model=InvestigationResponse)

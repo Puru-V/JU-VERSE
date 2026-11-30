@@ -318,6 +318,51 @@ def _score_candidate(
     return score
 
 
+SECTION_SPEC_HEADERS = (
+    "Rear Camera",
+    "Front Camera",
+    "Chipset",
+    "Processor",
+    "Memory",
+    "Storage",
+    "Display",
+    "Battery & Charging",
+    "Battery",
+    "Network & Connectivity",
+    "Operating System",
+    "Package Contents",
+    "In the Box",
+    "Duplex Printing",
+    "Print Speed",
+)
+
+SECTION_HEADER_REGEX = re.compile(
+    r"\b(" + "|".join(re.escape(h) for h in SECTION_SPEC_HEADERS) + r")\b"
+)
+
+
+def extract_text_section_specs(body_text: str) -> dict[str, str]:
+    """Extract spec key-value sections from prose/div-based official pages (e.g. Xiaomi India)."""
+    if not body_text:
+        return {}
+    specs: dict[str, str] = {}
+    matches = list(SECTION_HEADER_REGEX.finditer(body_text))
+    for i, match in enumerate(matches):
+        sec_key = match.group(1)
+        if sec_key in specs:
+            continue
+        start_pos = match.end()
+        end_pos = (
+            matches[i + 1].start()
+            if i + 1 < len(matches)
+            else min(len(body_text), start_pos + 320)
+        )
+        sec_val = _clean_text(body_text[start_pos:end_pos]).lstrip(":- ")
+        if 2 <= len(sec_val) <= 320:
+            specs[sec_key] = sec_val
+    return specs
+
+
 def parse_official_page_html(
     html: str,
     *,
@@ -400,6 +445,12 @@ def parse_official_page_html(
 
     body_text = _clean_text(soup.get_text(" ", strip=True))
     excerpt = body_text[:5500]
+
+    # 5. Fallback section extraction from body text for div-based official pages (e.g. Xiaomi India)
+    if len(specs) < 4 and body_text:
+        for sec_key, sec_val in extract_text_section_specs(body_text).items():
+            if sec_key not in specs:
+                specs[sec_key] = sec_val
 
     return OfficialSourceDocument(
         url=url,

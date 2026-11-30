@@ -116,6 +116,12 @@ class InvestigationStore(Protocol):
         cost_result: dict[str, Any],
     ) -> InvestigationRecord | None: ...
 
+    async def list_recent_completed(
+        self,
+        *,
+        limit: int = 20,
+    ) -> list[InvestigationRecord]: ...
+
     async def mark_failed(
         self,
         investigation_id: str,
@@ -321,6 +327,32 @@ class InMemoryInvestigationStore:
             rec.cost_result = cost_result
             rec.updated_at = utcnow()
             return rec
+
+    async def list_recent_completed(
+        self,
+        *,
+        limit: int = 20,
+    ) -> list[InvestigationRecord]:
+        async with self._lock:
+            completed = [
+                r
+                for r in self._records.values()
+                if r.status == "completed" and r.listing_snapshot is not None
+            ]
+            completed.sort(
+                key=lambda r: r.completed_at or r.updated_at, reverse=True
+            )
+            seen: set[tuple[str, str]] = set()
+            unique: list[InvestigationRecord] = []
+            for rec in completed:
+                key = (rec.marketplace, rec.listing_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                unique.append(rec)
+                if len(unique) >= limit:
+                    break
+            return unique
 
     async def mark_failed(
         self,
@@ -626,6 +658,34 @@ class PostgresInvestigationStore:
             await session.commit()
             await session.refresh(row)
             return _orm_to_record(row)
+
+    async def list_recent_completed(
+        self,
+        *,
+        limit: int = 20,
+    ) -> list[InvestigationRecord]:
+        async with self._session_factory() as session:
+            stmt = (
+                select(Investigation)
+                .where(
+                    Investigation.status == "completed",
+                    Investigation.listing_snapshot.is_not(None),
+                )
+                .order_by(desc(Investigation.completed_at), desc(Investigation.updated_at))
+                .limit(max(limit * 4, 40))
+            )
+            rows = (await session.execute(stmt)).scalars().all()
+            seen: set[tuple[str, str]] = set()
+            unique: list[InvestigationRecord] = []
+            for row in rows:
+                key = (row.marketplace, row.listing_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                unique.append(_orm_to_record(row))
+                if len(unique) >= limit:
+                    break
+            return unique
 
     async def mark_failed(
         self,

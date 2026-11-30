@@ -1,4 +1,5 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ComparePanel } from '@/components/ComparePanel';
 import { CostsPanel } from '@/components/CostsPanel';
 import {
   EmptyPanel,
@@ -135,10 +136,7 @@ export function NavTabs() {
         </TabsContent>
 
         <TabsContent value="compare">
-          <EmptyPanel
-            title="Side-by-Side Comparison"
-            message="Product comparison across investigated listings will be enabled in Phase 4."
-          />
+          <ComparePanel />
         </TabsContent>
 
         <TabsContent value="sources">

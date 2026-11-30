@@ -26,6 +26,7 @@ from app.services.listing_parser import ExtractedListing
 from app.services.manufacturer_discovery import (
     ManufacturerDiscoveryService,
     OfficialSourceDocument,
+    extract_text_section_specs,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,14 @@ ATTRIBUTE_ALIASES: dict[str, tuple[str, ...]] = {
         "standing screen display size",
     ),
     "Display Resolution": ("display resolution", "screen resolution", "resolution"),
-    "Camera": ("camera", "rear camera", "primary camera", "main camera", "camera system"),
+    "Camera": (
+        "primary camera",
+        "primary camera features",
+        "rear camera",
+        "main camera",
+        "camera system",
+        "camera",
+    ),
     "Battery": ("battery", "battery capacity", "battery power", "battery power rating"),
     "Processor": ("processor", "chip", "cpu model", "chipset", "processor brand"),
     "Operating System": ("operating system", "os"),
@@ -57,6 +65,11 @@ ATTRIBUTE_ALIASES: dict[str, tuple[str, ...]] = {
         "connectivity",
         "connectivity technology",
         "connectivity technologies",
+        "interface support",
+        "hardware interface",
+        "usb connectivity",
+        "internet connectivity",
+        "supported networks",
         "wireless",
         "interface",
         "network",
@@ -350,20 +363,22 @@ def detect_internal_contradictions(listing: ExtractedListing) -> list[InternalCo
                 )
             )
 
-    # 5. Printer Wi-Fi contradiction
+    # 5. Printer Wi-Fi contradiction (only when specs explicitly negate Wi-Fi, e.g. "USB Only" / "No Wi-Fi")
     spec_conn = _find_spec_by_canonical(listing.specs, "Connectivity") or ""
     if ("wi-fi" in title_l or "wifi" in title_l) and spec_conn:
         conn_l = spec_conn.lower()
-        if ("usb only" in conn_l or "no wi-fi" in conn_l or "no wifi" in conn_l) or (
-            "usb" in conn_l and "wi-fi" not in conn_l and "wifi" not in conn_l and "wireless" not in conn_l
-        ):
+        explicit_no_wifi = any(
+            phrase in conn_l
+            for phrase in ("usb only", "no wi-fi", "no wifi", "wired only", "without wi-fi", "without wifi")
+        )
+        if explicit_no_wifi:
             contradictions.append(
                 InternalContradiction(
                     attribute="Connectivity",
                     claim_a="Listing title advertises Wi-Fi connectivity",
-                    claim_b=f"Specification table lists connectivity as: {spec_conn}",
+                    claim_b=f"Specification table explicitly states: {spec_conn}",
                     explanation=(
-                        "The title states this printer has Wi-Fi, but the specification table only "
+                        "The title states this printer has Wi-Fi, but the specification table explicitly "
                         f"lists {spec_conn}."
                     ),
                 )
@@ -387,13 +402,57 @@ def detect_internal_contradictions(listing: ExtractedListing) -> list[InternalCo
     return contradictions
 
 
+def _combined_marketplace_camera_value(specs: dict[str, str]) -> str | None:
+    """
+    Combine Primary Camera and Primary Camera Features (when both exist on Flipkart/Amazon)
+    so camera count and lens roles are preserved together for comparison.
+    """
+    lowered = {k.strip().lower(): v.strip() for k, v in specs.items() if v and v.strip()}
+    primary = (
+        lowered.get("primary camera")
+        or lowered.get("rear camera")
+        or lowered.get("main camera")
+        or lowered.get("camera")
+    )
+    features = lowered.get("primary camera features")
+    if primary and features and features.lower() not in primary.lower():
+        return f"{primary} ({features[:240]})"
+    if primary:
+        return primary
+    if features:
+        return features[:240]
+    return _find_spec_by_canonical(specs, "Camera")
+
+
+def _combined_marketplace_os_value(specs: dict[str, str]) -> str | None:
+    """
+    Combine Operating System and User Interface (when Flipkart lists e.g.
+    Operating System='Android 13' and User Interface='MIUI 14 (Based on Android 13)')
+    so OEM skin specs like 'MIUI 14' match cleanly without false contradictions.
+    """
+    lowered = {k.strip().lower(): v.strip() for k, v in specs.items() if v and v.strip()}
+    os_val = lowered.get("operating system") or lowered.get("os")
+    ui_val = lowered.get("user interface")
+    if os_val and ui_val:
+        if os_val.lower() in ui_val.lower():
+            return ui_val
+        if ui_val.lower() in os_val.lower():
+            return os_val
+        return f"{os_val} ({ui_val})"
+    return os_val or _find_spec_by_canonical(specs, "Operating System")
+
+
 def _find_spec_by_canonical(specs: dict[str, str], canonical_attr: str) -> str | None:
     aliases = ATTRIBUTE_ALIASES.get(canonical_attr, ())
     lowered = {k.strip().lower(): v for k, v in specs.items()}
     for alias in aliases:
         if alias in lowered:
+            if canonical_attr == "Connectivity" and "user interface" in alias:
+                continue
             return lowered[alias]
     for key_l, val in lowered.items():
+        if canonical_attr == "Connectivity" and "user interface" in key_l:
+            continue
         if any(alias in key_l for alias in aliases):
             return val
     return None
@@ -458,6 +517,258 @@ def _evaluate_variant_match(
     return "exact", None
 
 
+CAMERA_COUNT_WORDS: dict[str, int] = {
+    "single": 1,
+    "dual": 2,
+    "triple": 3,
+    "quad": 4,
+    "penta": 5,
+}
+
+CAMERA_ROLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ultrawide", re.compile(r"\bultra[\s\-]?wide\b", re.IGNORECASE)),
+    ("macro", re.compile(r"\bmacro\b", re.IGNORECASE)),
+    ("depth", re.compile(r"\bdepth(?:\s+(?:camera|sensor|lens))?\b", re.IGNORECASE)),
+    ("telephoto", re.compile(r"\btelephoto\b", re.IGNORECASE)),
+    ("periscope", re.compile(r"\bperiscope\b", re.IGNORECASE)),
+)
+
+
+def _extract_camera_profile(text: str) -> tuple[list[int], int | None, set[str]]:
+    """
+    Parse a rear-camera specification string into:
+      (sensor_mp_list, explicit_camera_count, explicit_secondary_lens_roles)
+    Note: ignores 'AI Portrait Mode With Depth Control' (software feature, not a depth lens)
+    and keeps only hardware lens role mentions.
+    """
+    # Strip photography/video software feature clauses so "Depth Control" or "Ultrawide Video"
+    # doesn't masquerade as hardware lens roles when official docs list both.
+    hardware_text = re.split(
+        r"\b(?:Photography Features|Video Features|Video resolution|Camera Features)\s*:",
+        text,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+    cleaned = re.sub(r"\bdepth\s+control\b", "", hardware_text, flags=re.IGNORECASE)
+
+    mp_list = [int(x) for x in CAMERA_MP_REGEX.findall(cleaned)]
+
+    explicit_count: int | None = None
+    lowered = cleaned.lower()
+    for word, cnt in CAMERA_COUNT_WORDS.items():
+        if re.search(rf"\b{word}\b", lowered):
+            explicit_count = cnt
+            break
+    if explicit_count is None and len(mp_list) >= 2:
+        explicit_count = len(mp_list)
+
+    roles: set[str] = set()
+    for role_name, pattern in CAMERA_ROLE_PATTERNS:
+        if pattern.search(cleaned):
+            roles.add(role_name)
+
+    return mp_list, explicit_count, roles
+
+
+def _compare_camera_values(
+    marketplace_val: str,
+    official_val: str,
+) -> tuple[ClaimStatus, ClaimSeverity, str]:
+    """
+    Compare rear camera specs without letting shared MP values alone produce a false Match.
+    - Compares camera count and explicit lens roles when both sources state them.
+    - Does NOT flag a listing that only mentions the primary/main camera (e.g. '108 MP main camera')
+      as a contradiction against a multi-camera official setup.
+    """
+    m_mps, m_count, m_roles = _extract_camera_profile(marketplace_val)
+    o_mps, o_count, o_roles = _extract_camera_profile(official_val)
+
+    m_clean = re.sub(r"\s+", " ", marketplace_val).strip()
+    o_clean = re.sub(r"\s+", " ", official_val).strip()
+
+    # Main-camera-only listing (e.g. "108 MP main camera" — single MP mentioned, no explicit
+    # count word like dual/single, and no secondary lens role): verify main sensor without
+    # flagging missing secondary cameras as a contradiction.
+    if m_count is None and not m_roles and len(m_mps) == 1 and o_mps:
+        if m_mps[0] == o_mps[0]:
+            return (
+                "Matched",
+                "info",
+                f"Marketplace mentions the {m_mps[0]} MP main camera, which matches the official "
+                f"primary sensor ({o_clean[:140]}).",
+            )
+        return (
+            "Contradiction",
+            "high",
+            f"Marketplace claims a {m_mps[0]} MP main camera, while official manufacturer specs "
+            f"state {o_mps[0]} MP ({o_clean[:140]}).",
+        )
+
+    # 1. Explicit camera count mismatch (e.g. Dual 2-sensor vs Triple 3-sensor)
+    if m_count is not None and o_count is not None and m_count != o_count:
+        return (
+            "Contradiction",
+            "high",
+            f"Camera count mismatch: marketplace describes a {m_count}-camera setup ('{m_clean[:120]}'), "
+            f"whereas official manufacturer specs list a {o_count}-camera setup ('{o_clean[:140]}').",
+        )
+
+    # 2. Explicit lens role conflict (e.g. 2 MP depth vs 8 MP ultrawide + 2 MP macro)
+    if m_roles and o_roles:
+        extra_in_marketplace = m_roles - o_roles
+        missing_from_marketplace = o_roles - m_roles
+        if extra_in_marketplace or (m_count is not None and missing_from_marketplace):
+            return (
+                "Contradiction",
+                "high",
+                f"Rear camera lens roles conflict: marketplace lists {', '.join(sorted(m_roles))} "
+                f"('{m_clean[:120]}'), whereas official specs state {', '.join(sorted(o_roles))} "
+                f"('{o_clean[:140]}').",
+            )
+
+    # 3. Full multi-sensor MP set mismatch when both list >= 2 sensors
+    if len(m_mps) >= 2 and len(o_mps) >= 2 and sorted(m_mps) != sorted(o_mps):
+        return (
+            "Contradiction",
+            "high",
+            f"Rear camera sensor resolutions conflict: marketplace lists "
+            f"{' + '.join(f'{m} MP' for m in m_mps)}, whereas official specs list "
+            f"{' + '.join(f'{o} MP' for o in o_mps)}.",
+        )
+
+    # 4. Primary sensor MP mismatch
+    if m_mps and o_mps and m_mps[0] != o_mps[0]:
+        return (
+            "Contradiction",
+            "high",
+            f"Marketplace claims a {m_mps[0]} MP main sensor, whereas official specs state "
+            f"{o_mps[0]} MP ('{o_clean[:140]}').",
+        )
+
+    # 5. Match only when sensors & roles align (never on a single shared MP out of mismatched sets)
+    if m_mps and o_mps and sorted(m_mps) == sorted(o_mps) and (not m_roles or not o_roles or m_roles == o_roles):
+        return (
+            "Matched",
+            "info",
+            f"Marketplace rear camera setup ({m_clean[:120]}) matches official specs ({o_clean[:140]}).",
+        )
+
+    return (
+        "Ambiguous",
+        "warning",
+        f"Marketplace camera text ('{m_clean[:120]}') and official specs ('{o_clean[:140]}') "
+        "do not clearly confirm identical sensor counts and lens roles.",
+    )
+
+
+ANDROID_OEM_SKINS: tuple[str, ...] = (
+    "miui",
+    "hyperos",
+    "one ui",
+    "oxygenos",
+    "coloros",
+    "funtouch",
+    "realme ui",
+    "originos",
+    "nothing os",
+    "magicos",
+    "xos",
+    "hios",
+    "zenui",
+    "myux",
+    "hello ui",
+)
+
+
+def _detect_os_family(text_l: str) -> str | None:
+    if any(tok in text_l for tok in ("freedos", "free dos")) or re.search(r"\bdos\b", text_l):
+        return "dos"
+    if "windows" in text_l:
+        return "windows"
+    if "macos" in text_l or "mac os" in text_l or "os x" in text_l:
+        return "macos"
+    if re.search(r"\bios\b", text_l) or "ipados" in text_l:
+        return "ios"
+    if "chromeos" in text_l or "chrome os" in text_l:
+        return "chromeos"
+    if "ubuntu" in text_l or "linux" in text_l:
+        return "linux"
+    if "android" in text_l or any(skin in text_l for skin in ANDROID_OEM_SKINS):
+        return "android"
+    return None
+
+
+def _compare_os_values(m_clean: str, o_clean: str) -> tuple[ClaimStatus, ClaimSeverity, str]:
+    m_l = m_clean.lower()
+    o_l = o_clean.lower()
+
+    if m_l == o_l or m_l in o_l or o_l in m_l:
+        return (
+            "Matched",
+            "info",
+            f"Marketplace operating system ({m_clean}) matches official manufacturer specs ({o_clean}).",
+        )
+
+    m_family = _detect_os_family(m_l)
+    o_family = _detect_os_family(o_l)
+    if m_family and o_family and m_family != o_family:
+        return (
+            "Contradiction",
+            "high",
+            f"Marketplace claims '{m_clean}', whereas official manufacturer documentation states '{o_clean}'.",
+        )
+
+    if m_family == "android" and o_family == "android":
+        m_android = re.search(r"\bandroid\s+(\d+(?:\.\d+)?)\b", m_l)
+        o_android = re.search(r"\bandroid\s+(\d+(?:\.\d+)?)\b", o_l)
+        if m_android and o_android:
+            if m_android.group(1) == o_android.group(1):
+                return (
+                    "Matched",
+                    "info",
+                    f"Marketplace operating system ({m_clean}) matches official Android version ({o_clean}).",
+                )
+            return (
+                "Contradiction",
+                "high",
+                f"Marketplace claims Android {m_android.group(1)} ('{m_clean}'), whereas official "
+                f"manufacturer specs state Android {o_android.group(1)} ('{o_clean}').",
+            )
+
+        for skin in ANDROID_OEM_SKINS:
+            m_skin = re.search(rf"\b{re.escape(skin)}\s*(\d+(?:\.\d+)?)?\b", m_l)
+            o_skin = re.search(rf"\b{re.escape(skin)}\s*(\d+(?:\.\d+)?)?\b", o_l)
+            if m_skin and o_skin:
+                if m_skin.group(1) and o_skin.group(1) and m_skin.group(1) != o_skin.group(1):
+                    return (
+                        "Contradiction",
+                        "high",
+                        f"Marketplace claims '{m_clean}', whereas official manufacturer documentation "
+                        f"states '{o_clean}'.",
+                    )
+                return (
+                    "Matched",
+                    "info",
+                    f"Marketplace operating system ({m_clean}) aligns with official manufacturer specs ({o_clean}).",
+                )
+
+        # One side specifies Android <X> while the other specifies an Android OEM skin (e.g. MIUI 14)
+        # without contradicting the base Android version — never compare Android version against skin version.
+        return (
+            "Ambiguous",
+            "warning",
+            f"Marketplace lists '{m_clean}' while official specs list the Android-based interface '{o_clean}'. "
+            "These are not contradictory, though the official spec does not explicitly state the base Android version.",
+        )
+
+    return (
+        "Ambiguous",
+        "warning",
+        f"Marketplace states '{m_clean}' while official specs say '{o_clean}'. Wording differs "
+        "enough to warrant a quick check on the official page.",
+    )
+
+
 def _compare_values(
     attribute: str,
     marketplace_val: str,
@@ -477,6 +788,12 @@ def _compare_values(
             f"Official source may describe a different variant (marketplace: '{m_clean}', "
             f"official page: '{o_clean}'). Verify exact variant before relying on this spec.",
         )
+
+    if attribute == "Camera":
+        return _compare_camera_values(m_clean, o_clean)
+
+    if attribute == "Operating System":
+        return _compare_os_values(m_clean, o_clean)
 
     # Exact or substring match
     if m_l == o_l or m_l in o_l or o_l in m_l:
@@ -700,22 +1017,61 @@ class SpecPoliceService:
         identity.variant_warning = variant_warning
         variant_mismatch = variant_status == "mismatch_risk"
 
-        # Merge official specs with provenance (first doc wins per key)
+        # Merge official specs with provenance (first doc wins per key);
+        # also parse text_excerpt sections if cached doc.specs is sparse (e.g. Xiaomi India div layout)
         official_specs: dict[str, tuple[str, OfficialSourceDocument]] = {}
         for doc in official_docs:
             for k, v in doc.specs.items():
                 if k not in official_specs:
                     official_specs[k] = (v, doc)
+            if len(doc.specs) < 4 and doc.text_excerpt:
+                for k, v in extract_text_section_specs(doc.text_excerpt).items():
+                    if k not in official_specs:
+                        official_specs[k] = (v, doc)
 
         # Build canonical marketplace claims from specs (+ title/highlights if specs sparse)
         claims: list[SpecClaim] = []
         handled_attributes: set[str] = set()
 
         for canonical_attr in ATTRIBUTE_ALIASES:
-            m_val = _find_spec_by_canonical(listing.specs, canonical_attr)
+            if canonical_attr == "Camera":
+                m_val = _combined_marketplace_camera_value(listing.specs)
+            elif canonical_attr == "Operating System":
+                m_val = _combined_marketplace_os_value(listing.specs)
+            else:
+                m_val = _find_spec_by_canonical(listing.specs, canonical_attr)
             if not m_val:
                 continue
             handled_attributes.add(canonical_attr)
+
+            # Handle incomplete Connectivity field (e.g. Connectivity="USB" without "USB only"
+            # while title or Interface Support mentions Wi-Fi) as Ambiguous rather than Contradiction.
+            if canonical_attr == "Connectivity" and _is_incomplete_usb_connectivity(
+                listing, m_val
+            ):
+                o_entry_conn = _find_official_spec(official_specs, canonical_attr) if official_docs else None
+                o_val_conn = o_entry_conn[0] if o_entry_conn else None
+                src_doc_conn = o_entry_conn[1] if o_entry_conn else (official_docs[0] if official_docs else None)
+                claims.append(
+                    SpecClaim(
+                        attribute=canonical_attr,
+                        marketplace_value=m_val,
+                        official_value=o_val_conn,
+                        status="Ambiguous",
+                        severity="warning",
+                        explanation=(
+                            f"The marketplace Connectivity field only lists '{m_val}' (it does not say 'USB only'), "
+                            "while the listing title or Interface Support indicates Wi-Fi connectivity. "
+                            "Treating this field as incomplete/ambiguous rather than a contradiction."
+                        ),
+                        evidence_url=src_doc_conn.url if src_doc_conn else None,
+                        evidence_snippet=(
+                            f"{canonical_attr}: {o_val_conn}" if o_val_conn else None
+                        ),
+                        retrieved_at=src_doc_conn.retrieved_at if src_doc_conn else now_iso,
+                    )
+                )
+                continue
 
             if not official_docs:
                 claims.append(
@@ -972,11 +1328,115 @@ def _find_official_spec(
     lowered = {k.strip().lower(): val for k, val in official_specs.items()}
     for alias in aliases:
         if alias in lowered:
+            if canonical_attr == "Connectivity" and "user interface" in alias:
+                continue
             return lowered[alias]
     for key_l, val in lowered.items():
+        if canonical_attr == "Connectivity" and "user interface" in key_l:
+            continue
         if any(alias in key_l for alias in aliases):
             return val
     return None
+
+
+_EVIDENCE_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "from", "that", "this", "are", "was",
+        "were", "has", "have", "its", "not", "only", "all", "into", "per",
+    }
+)
+
+
+def _normalize_grounding_text(text: str) -> str:
+    cleaned = (
+        text.replace("\u2011", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u00a0", " ")
+        .lower()
+    )
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _doc_grounding_corpus(doc: OfficialSourceDocument) -> str:
+    parts = [
+        doc.title,
+        " ".join(f"{k} {v}" for k, v in doc.specs.items()),
+        doc.text_excerpt,
+        " ".join(doc.limitation_notes),
+    ]
+    return _normalize_grounding_text(" ".join(parts))
+
+
+def _is_evidence_grounded(
+    doc: OfficialSourceDocument,
+    snippet: str | None,
+    official_value: str | None = None,
+) -> bool:
+    """
+    Verify that a quoted LLM evidence_snippet (and official_value numbers) actually
+    appears in the retrieved official source document before accepting Matched/Contradiction.
+    """
+    if not snippet or len(snippet.strip()) < 2:
+        return False
+
+    corpus = _doc_grounding_corpus(doc)
+    if not corpus:
+        return False
+
+    norm_snippet = _normalize_grounding_text(snippet)
+    # 1. Exact normalized substring match
+    if norm_snippet in corpus:
+        return True
+
+    # 2. Check all numeric tokens from official_value (if provided) appear in corpus
+    if official_value:
+        val_nums = _extract_numeric_tokens(_normalize_grounding_text(official_value))
+        if val_nums and not all(num in corpus for num in val_nums):
+            return False
+
+    # 3. Token grounding check on meaningful snippet tokens
+    tokens = [
+        t
+        for t in re.findall(r"[a-z0-9]+(?:\.[0-9]+)?", norm_snippet)
+        if len(t) >= 2 and t not in _EVIDENCE_STOPWORDS
+    ]
+    if not tokens:
+        return False
+
+    # Every numeric token in the snippet must exist in the retrieved official text
+    snippet_nums = [t for t in tokens if any(ch.isdigit() for ch in t)]
+    if snippet_nums and not all(num in corpus for num in snippet_nums):
+        return False
+
+    matched = sum(1 for t in tokens if t in corpus)
+    return (matched / len(tokens)) >= 0.7
+
+
+def _is_incomplete_usb_connectivity(
+    listing: ExtractedListing,
+    connectivity_val: str,
+) -> bool:
+    """
+    True when Connectivity only says 'USB' (without saying 'USB only' / 'No Wi-Fi'),
+    while the listing title or another interface spec (e.g. Interface Support) lists Wi-Fi.
+    """
+    conn_l = connectivity_val.lower()
+    if any(
+        phrase in conn_l
+        for phrase in ("usb only", "no wi-fi", "no wifi", "wired only", "without wi-fi", "without wifi")
+    ):
+        return False
+    if "usb" not in conn_l or any(w in conn_l for w in ("wi-fi", "wifi", "wireless")):
+        return False
+
+    title_has_wifi = "wi-fi" in listing.title.lower() or "wifi" in listing.title.lower()
+    other_interface_has_wifi = any(
+        any(k_tok in k.lower() for k_tok in ("interface", "wireless", "network", "connectivity"))
+        and ("wi-fi" in v.lower() or "wifi" in v.lower())
+        for k, v in listing.specs.items()
+    )
+    return title_has_wifi or other_interface_has_wifi
 
 
 def _merge_llm_claims(
@@ -986,25 +1446,36 @@ def _merge_llm_claims(
     now_iso: str,
     variant_mismatch: bool,
 ) -> list[SpecClaim]:
-    valid_urls = {d.url: d.retrieved_at for d in official_docs}
+    docs_by_url = {d.url: d for d in official_docs}
     by_attr = {c.attribute.lower(): c for c in baseline}
 
     for delta in llm_claims:
-        # Strict anti-fabrication guard: LLM evidence_url MUST be one of our retrieved official URLs
-        if delta.status in ("Matched", "Contradiction") and delta.evidence_url not in valid_urls:
-            continue
+        source_doc = docs_by_url.get(delta.evidence_url or "")
+
+        # Strict anti-fabrication guard:
+        # Matched / Contradiction MUST cite a retrieved official URL AND a snippet grounded in that doc.
+        if delta.status in ("Matched", "Contradiction"):
+            if source_doc is None or not _is_evidence_grounded(
+                source_doc, delta.evidence_snippet, delta.official_value
+            ):
+                # Keep existing baseline claim untouched; do not promote unsupported LLM claims
+                continue
 
         status: ClaimStatus = delta.status
         if variant_mismatch and status == "Matched":
             status = "Ambiguous"
 
-        retrieved_at = valid_urls.get(delta.evidence_url or "", now_iso)
+        retrieved_at = source_doc.retrieved_at if source_doc is not None else now_iso
         key = delta.attribute.lower()
         if key in by_attr:
             existing = by_attr[key]
-            # Upgrade Unverified baseline if LLM found grounded official evidence,
-            # or refine explanation without downgrading deterministic Contradiction
-            if existing.status == "Unverified" and delta.evidence_url in valid_urls:
+            # Upgrade Unverified baseline only when LLM provided verified grounded evidence;
+            # never overwrite deterministic Contradiction or Ambiguous Connectivity guard.
+            if existing.status == "Unverified" and source_doc is not None:
+                if status in ("Matched", "Contradiction") and not _is_evidence_grounded(
+                    source_doc, delta.evidence_snippet, delta.official_value
+                ):
+                    continue
                 by_attr[key] = SpecClaim(
                     attribute=existing.attribute,
                     marketplace_value=existing.marketplace_value,
@@ -1020,16 +1491,21 @@ def _merge_llm_claims(
                 by_attr[key] = existing.model_copy(
                     update={"explanation": delta.explanation}
                 )
-        elif delta.evidence_url in valid_urls:
+        elif source_doc is not None:
+            # New highlight-derived claims: only add Matched/Contradiction if grounded, or Unverified cleanly
+            if status in ("Matched", "Contradiction") and not _is_evidence_grounded(
+                source_doc, delta.evidence_snippet, delta.official_value
+            ):
+                continue
             by_attr[key] = SpecClaim(
                 attribute=delta.attribute,
                 marketplace_value=delta.marketplace_value,
-                official_value=delta.official_value,
+                official_value=delta.official_value if status != "Unverified" else None,
                 status=status,
                 severity=delta.severity,
                 explanation=delta.explanation,
                 evidence_url=delta.evidence_url,
-                evidence_snippet=delta.evidence_snippet,
+                evidence_snippet=delta.evidence_snippet if status != "Unverified" else None,
                 retrieved_at=retrieved_at,
             )
 

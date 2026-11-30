@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   ApiClientError,
+  compareInvestigations,
   createInvestigation,
   fetchHealth,
+  fetchRecentInvestigations,
   fetchSystemStatus,
   getInvestigation,
   recalculateInvestigationCosts,
@@ -204,5 +206,34 @@ describe('apiClient', () => {
         body: JSON.stringify({ preset: 'heavy' }),
       }),
     );
+
+    const recentFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), { status: 200 }),
+    );
+    const recent = await fetchRecentInvestigations('http://localhost:8000', 10, recentFetch);
+    expect(recent).toEqual([]);
+
+    const compareFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          preset: 'moderate',
+          currency: 'INR',
+          items: [],
+          rows: [],
+          lowest_upfront_id: null,
+          lowest_3yr_tco_id: null,
+          most_verified_id: null,
+          takeaway: 'ok',
+        }),
+        { status: 200 },
+      ),
+    );
+    const comp = await compareInvestigations(
+      'http://localhost:8000',
+      ['a', 'b'],
+      'moderate',
+      compareFetch,
+    );
+    expect(comp.takeaway).toBe('ok');
   });
 });

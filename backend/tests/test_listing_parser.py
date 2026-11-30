@@ -77,6 +77,29 @@ def test_parse_flipkart_json_ld_fallback() -> None:
     assert listing.specs["SKU"] == "MOBGTAGPTB3VS24W"
 
 
+def test_parse_flipkart_initial_state_specs() -> None:
+    html = """
+    <html>
+      <head><title>REDMI Note 13 5G (Arctic White, 128 GB)</title></head>
+      <body>
+        <h1>REDMI Note 13 5G (Arctic White, 128 GB)</h1>
+        <script id="is_script">window.__INITIAL_STATE__ = {"multiWidgetState":{"specs":[
+          {"value":{"label_0":{"value":{"text":"Primary Camera"}},"label_1":{"value":{"text":["108MP + 2MP"]}}}},
+          {"value":{"label_0":{"value":{"text":"Primary Camera Features"}},"label_1":{"value":{"text":["Dual Camera Setup: 108MP Main Camera + 2MP Depth Camera"]}}}}
+        ]}};</script>
+      </body>
+    </html>
+    """
+    listing = parse_marketplace_html(
+        "flipkart",
+        html,
+        canonical_url="https://www.flipkart.com/redmi-note-13-5g/p/itm0ca1fb9ca3a5d",
+        listing_id="itm0ca1fb9ca3a5d",
+    )
+    assert listing.specs["Primary Camera"] == "108MP + 2MP"
+    assert "2MP Depth Camera" in listing.specs["Primary Camera Features"]
+
+
 def test_parse_invalid_html_raises() -> None:
     with pytest.raises(ListingParseError):
         parse_marketplace_html(

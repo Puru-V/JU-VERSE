@@ -1,12 +1,16 @@
 import { create } from 'zustand';
 import {
   ApiClientError,
+  compareInvestigations,
   createInvestigation,
+  fetchRecentInvestigations,
   fetchSystemStatus,
   getInvestigation,
   recalculateInvestigationCosts,
   retryInvestigation,
+  type CompareResponse,
   type InvestigationResponse,
+  type RecentInvestigationItem,
   type SystemStatusResponse,
   type UsagePresetId,
 } from '@/lib/apiClient';
@@ -15,6 +19,11 @@ import {
   getBackendUrl,
   setBackendUrl as persistBackendUrl,
 } from '@/lib/storage';
+import {
+  getSelectedAnchorCategory,
+  isItemCategoryAvailable,
+  pickInitialSameCategoryPair,
+} from '@/lib/compareUtils';
 import { parseProductUrl, type UrlParseResult } from '@/lib/urlParser';
 
 export type NavSection = 'overview' | 'specs' | 'costs' | 'compare' | 'sources';
@@ -61,6 +70,13 @@ interface AppState {
   isRecalculatingCosts: boolean;
   investigationError: string | null;
 
+  recentInvestigations: RecentInvestigationItem[];
+  selectedCompareIds: string[];
+  comparePreset: UsagePresetId;
+  compareResult: CompareResponse | null;
+  isLoadingCompare: boolean;
+  compareError: string | null;
+
   init: () => Promise<void>;
   setActiveTab: (url: string, title?: string) => void;
   setActiveSection: (section: NavSection) => void;
@@ -70,6 +86,10 @@ interface AppState {
   investigateCurrentProduct: (forceRefresh?: boolean) => Promise<void>;
   retryCurrentInvestigation: () => Promise<void>;
   selectUsagePreset: (preset: UsagePresetId) => Promise<void>;
+  loadRecentInvestigations: () => Promise<void>;
+  toggleCompareId: (investigationId: string) => void;
+  clearCompareSelection: () => void;
+  runComparison: (presetOverride?: UsagePresetId) => Promise<void>;
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -139,6 +159,13 @@ export const useAppStore = create<AppState>((set, get) => {
     isRecalculatingCosts: false,
     investigationError: null,
 
+    recentInvestigations: [],
+    selectedCompareIds: [],
+    comparePreset: 'moderate',
+    compareResult: null,
+    isLoadingCompare: false,
+    compareError: null,
+
     init: async () => {
       const savedUrl = await getBackendUrl();
       set({ backendUrl: savedUrl });
@@ -163,7 +190,12 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
 
-    setActiveSection: (section: NavSection) => set({ activeSection: section }),
+    setActiveSection: (section: NavSection) => {
+      set({ activeSection: section });
+      if (section === 'compare') {
+        void get().loadRecentInvestigations();
+      }
+    },
     setSettingsOpen: (open: boolean) => set({ settingsOpen: open }),
 
     updateBackendUrl: async (url: string) => {
@@ -298,6 +330,152 @@ export const useAppStore = create<AppState>((set, get) => {
         set({
           isRecalculatingCosts: false,
           investigationError: message,
+        });
+      }
+    },
+
+    loadRecentInvestigations: async () => {
+      const { backendUrl, selectedCompareIds } = get();
+      set({ compareError: null });
+      try {
+        const recent = await fetchRecentInvestigations(backendUrl);
+        const byId = new Map(recent.map((r) => [r.investigation_id, r]));
+
+        // Keep only existing comparable items that match the first selected item's category
+        let nextSelected = selectedCompareIds.filter((id) => {
+          const item = byId.get(id);
+          return item !== undefined && isItemCategoryAvailable(item);
+        });
+        if (nextSelected.length > 0) {
+          const anchor = byId.get(nextSelected[0])?.category;
+          if (anchor) {
+            nextSelected = nextSelected.filter(
+              (id) => byId.get(id)?.category === anchor,
+            );
+          }
+        }
+
+        // Pre-select up to 2 recent products from the SAME category if nothing selected yet
+        if (nextSelected.length === 0) {
+          nextSelected = pickInitialSameCategoryPair(recent);
+        }
+
+        set({
+          recentInvestigations: recent,
+          selectedCompareIds: nextSelected,
+          compareResult:
+            nextSelected.length < 2 ? null : get().compareResult,
+        });
+        if (nextSelected.length >= 2 && get().compareResult === null) {
+          await get().runComparison();
+        }
+      } catch (err) {
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to load investigated products.';
+        set({ compareError: message });
+      }
+    },
+
+    toggleCompareId: (investigationId: string) => {
+      const { selectedCompareIds: current, recentInvestigations: recent } = get();
+      if (current.includes(investigationId)) {
+        const next = current.filter((id) => id !== investigationId);
+        set({
+          selectedCompareIds: next,
+          compareResult: next.length < 2 ? null : get().compareResult,
+          compareError: null,
+        });
+        return;
+      }
+
+      const target = recent.find((r) => r.investigation_id === investigationId);
+      if (!target || !isItemCategoryAvailable(target)) {
+        return;
+      }
+
+      const anchorCategory = getSelectedAnchorCategory(recent, current);
+      if (anchorCategory && target.category !== anchorCategory) {
+        set({
+          compareError: 'Only products in the same category can be compared.',
+        });
+        return;
+      }
+
+      if (current.length >= 3) {
+        set({ compareError: 'You can compare up to 3 products at once.' });
+        return;
+      }
+      set({
+        selectedCompareIds: [...current, investigationId],
+        compareError: null,
+      });
+    },
+
+    clearCompareSelection: () => {
+      set({
+        selectedCompareIds: [],
+        compareResult: null,
+        compareError: null,
+      });
+    },
+
+    runComparison: async (presetOverride?: UsagePresetId) => {
+      const {
+        backendUrl,
+        selectedCompareIds,
+        comparePreset,
+        recentInvestigations,
+      } = get();
+      const preset = presetOverride ?? comparePreset;
+      if (selectedCompareIds.length < 2) {
+        set({
+          compareError: 'Select at least 2 products in the same category to compare.',
+        });
+        return;
+      }
+
+      const selectedItems = selectedCompareIds
+        .map((id) => recentInvestigations.find((r) => r.investigation_id === id))
+        .filter((item): item is RecentInvestigationItem => item !== undefined);
+      if (selectedItems.some((item) => !isItemCategoryAvailable(item))) {
+        set({
+          compareError: 'Category unavailable: cannot compare products without a category.',
+        });
+        return;
+      }
+      const distinctCategories = new Set(selectedItems.map((i) => i.category));
+      if (distinctCategories.size > 1) {
+        set({
+          compareError: 'Only products in the same category can be compared.',
+        });
+        return;
+      }
+
+      set({
+        isLoadingCompare: true,
+        compareError: null,
+        comparePreset: preset,
+      });
+      try {
+        const result = await compareInvestigations(
+          backendUrl,
+          selectedCompareIds,
+          preset,
+        );
+        set({
+          compareResult: result,
+          isLoadingCompare: false,
+        });
+      } catch (err) {
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Failed to compare selected products.';
+        set({
+          isLoadingCompare: false,
+          compareError: message,
         });
       }
     },

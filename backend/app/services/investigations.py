@@ -22,7 +22,9 @@ from app.db.repository import (
 )
 from app.db.session import get_session_factory
 from app.schemas.afterbuy import UsagePresetId
+from app.schemas.compare import CompareResponse, RecentInvestigationItem
 from app.services.afterbuy import AfterBuyService
+from app.services.compare import CompareService, record_to_recent_item
 from app.services.listing_parser import ListingParseError, parse_marketplace_html
 from app.services.manufacturer_discovery import ManufacturerDiscoveryService
 from app.services.specpolice import SpecPoliceService
@@ -232,6 +234,32 @@ class InvestigationService:
             deduplicated=False,
             storage_backend=self._store.backend_name,
         )
+
+    async def list_recent(self, *, limit: int = 20) -> list[RecentInvestigationItem]:
+        records = await self._store.list_recent_completed(limit=limit)
+        return [record_to_recent_item(r, self._afterbuy) for r in records]
+
+    async def compare_investigations(
+        self,
+        investigation_ids: list[str],
+        *,
+        preset: UsagePresetId = "moderate",
+    ) -> CompareResponse:
+        deduped_ids = list(dict.fromkeys(investigation_ids))
+        if len(deduped_ids) < 2:
+            raise ValueError("Provide at least 2 distinct completed investigation IDs to compare.")
+
+        records: list[InvestigationRecord] = []
+        for inv_id in deduped_ids:
+            rec = await self._store.get_by_id(
+                inv_id, stale_after_seconds=self._timeout_seconds
+            )
+            if rec is None or rec.status != "completed" or rec.listing_snapshot is None:
+                raise LookupError(f"Completed investigation not found: {inv_id}")
+            records.append(rec)
+
+        comparator = CompareService(afterbuy=self._afterbuy)
+        return comparator.compare(records, preset=preset)
 
     def _spawn_job(
         self,

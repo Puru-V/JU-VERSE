@@ -212,6 +212,68 @@ def _extract_json_ld_product(soup: BeautifulSoup) -> dict[str, Any]:
     return {}
 
 
+def _extract_flipkart_initial_state_specs(html: str) -> dict[str, str]:
+    """
+    Extract structured key-value specifications from Flipkart's SSR
+    `window.__INITIAL_STATE__` JSON (where modern Flipkart embeds spec rows
+    as `label_0.value.text` -> `label_1.value.text`).
+    """
+    marker = "window.__INITIAL_STATE__"
+    idx = html.find(marker)
+    if idx == -1:
+        return {}
+    eq_idx = html.find("=", idx)
+    if eq_idx == -1:
+        return {}
+    start = html.find("{", eq_idx)
+    if start == -1:
+        return {}
+
+    decoder = json.JSONDecoder()
+    try:
+        state_obj, _ = decoder.raw_decode(html, start)
+    except json.JSONDecodeError:
+        return {}
+
+    specs: dict[str, str] = {}
+
+    def _walk(node: Any) -> None:
+        if isinstance(node, dict):
+            lbl0 = node.get("label_0")
+            lbl1 = node.get("label_1")
+            if isinstance(lbl0, dict) and isinstance(lbl1, dict):
+                v0 = lbl0.get("value")
+                v1 = lbl1.get("value")
+                if isinstance(v0, dict) and isinstance(v1, dict):
+                    raw_k = v0.get("text")
+                    raw_v = v1.get("text")
+                    if isinstance(raw_k, str):
+                        key = _clean_text(raw_k).rstrip(":")
+                        if isinstance(raw_v, list):
+                            val = _clean_text(", ".join(str(x) for x in raw_v if x))
+                        elif isinstance(raw_v, str):
+                            val = _clean_text(raw_v)
+                        else:
+                            val = ""
+                        if (
+                            2 <= len(key) <= 60
+                            and 1 <= len(val) <= 450
+                            and key not in specs
+                            and not key.lower().startswith(("http", "₹"))
+                        ):
+                            specs[key] = val
+            for child in node.values():
+                if isinstance(child, (dict, list)):
+                    _walk(child)
+        elif isinstance(node, list):
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    _walk(item)
+
+    _walk(state_obj)
+    return specs
+
+
 def parse_flipkart_html(
     html: str,
     *,
@@ -258,7 +320,7 @@ def parse_flipkart_html(
             if raw_price is not None:
                 price_inr = _parse_inr_price(str(raw_price))
 
-    # Specifications from Flipkart key-value tables
+    # Specifications from Flipkart key-value tables + SSR __INITIAL_STATE__
     specs: dict[str, str] = {}
     for row in soup.select("table tr"):
         cells = row.find_all(["th", "td"])
@@ -267,6 +329,10 @@ def parse_flipkart_html(
             val = _clean_text(cells[1].get_text(" ", strip=True))
             if key and val and key not in specs:
                 specs[key] = val
+
+    for key, val in _extract_flipkart_initial_state_specs(html).items():
+        if key not in specs:
+            specs[key] = val
 
     # Supplemental structured fields from JSON-LD when DOM spec tables aren't SSR'd
     ld_brand_obj = ld_product.get("brand")

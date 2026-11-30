@@ -446,3 +446,240 @@ def test_catalog_urls_are_rejected_and_detail_bullets_mpn_extracted() -> None:
     )
     assert parsed.model_number == "15-fd0123tu"
     assert parsed.specs["Part Number"] == "9Y123PA"
+
+
+@pytest.mark.asyncio
+async def test_connectivity_usb_with_wifi_interface_support_is_ambiguous_not_contradiction() -> None:
+    """
+    Flipkart Epson L3250 regression: Connectivity='USB' (never 'USB only') while title
+    says Wi-Fi and Interface Support lists 'Wi-Fi, Wi-Fi Direct, USB' must be treated
+    as Ambiguous / incomplete — NOT a hard red contradiction.
+    """
+    official_url = "https://www.epson.co.in/ecotank-l3250/specs"
+    listing = ExtractedListing(
+        marketplace="flipkart",
+        listing_id="itm64fa60fa429b5",
+        canonical_url="https://www.flipkart.com/epson-l3250/p/itm64fa60fa429b5",
+        title="Epson L3250 Multi-function WiFi Color Ink Tank Printer",
+        brand="Epson",
+        model_number="L3250",
+        price_inr=14528.0,
+        specs={
+            "Brand": "Epson",
+            "Connectivity": "USB",
+            "Interface Support": "Wi-Fi, Wi-Fi Direct, USB",
+            "Duplex Printing": "Manual",
+        },
+    )
+
+    assert detect_internal_contradictions(listing) == []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/google":
+            return httpx.Response(
+                200,
+                json={
+                    "organic_results": [
+                        {
+                            "title": "Epson EcoTank L3250 Specifications | Epson India",
+                            "link": official_url,
+                            "snippet": "Epson EcoTank L3250 official specs",
+                        }
+                    ]
+                },
+            )
+        if request.url.path == "/scrape":
+            return httpx.Response(200, text=OFFICIAL_PRINTER_HTML)
+        return httpx.Response(404)
+
+    cache = InMemoryCacheStore()
+    client = ScrapingdogClient(
+        api_key="mock-key",
+        transport=httpx.MockTransport(handler),
+        max_retries=1,
+    )
+    service = SpecPoliceService(
+        discovery_service=ManufacturerDiscoveryService(
+            scrapingdog_client=client, cache_store=cache
+        ),
+        llm_adapter=LLMAdapter(scrapingdog_client=client, enabled=False),
+    )
+
+    result, _ = await service.verify_listing(listing)
+    assert result.internal_contradictions == []
+    assert result.counts.contradiction == 0
+    conn_claims = [c for c in result.claims if c.attribute == "Connectivity"]
+    assert len(conn_claims) == 1
+    assert conn_claims[0].status == "Ambiguous"
+    assert "usb only" in conn_claims[0].explanation.lower()
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_llm_ungrounded_evidence_snippet_rejected_while_grounded_accepted() -> None:
+    """
+    Tightened Gemini evidence check: even when evidence_url IS a valid retrieved official URL,
+    a claim whose quoted evidence_snippet does not appear in the retrieved official text
+    must be rejected / kept Unverified, while a genuinely grounded quote is accepted.
+    """
+    official_url = "https://www.apple.com/in/iphone-15/specs/"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/google":
+            return httpx.Response(
+                200,
+                json={
+                    "organic_results": [
+                        {
+                            "title": "iPhone 15 - Technical Specifications - Apple (IN)",
+                            "link": official_url,
+                            "snippet": "Official Apple India specs.",
+                        }
+                    ]
+                },
+            )
+        if request.url.path == "/scrape":
+            target = request.url.params.get("url", "")
+            if "amazon.in" in target:
+                return httpx.Response(200, text=AMAZON_IPHONE_HTML)
+            if "apple.com" in target:
+                return httpx.Response(200, text=OFFICIAL_IPHONE_HTML)
+        if request.url.path == "/chatgpt/":
+            llm_json = json.dumps(
+                {
+                    "summary": "Checked Apple iPhone 15 specs.",
+                    "claims": [
+                        {
+                            "attribute": "Battery",
+                            "marketplace_value": "5000 mAh",
+                            "official_value": "3349 mAh",
+                            "status": "Contradiction",
+                            "severity": "high",
+                            "explanation": "Hallucinated battery figure not in official doc.",
+                            "evidence_url": official_url,
+                            "evidence_snippet": "Battery capacity: 3349 mAh Li-Ion",
+                        },
+                        {
+                            "attribute": "Processor",
+                            "marketplace_value": "A16 Bionic",
+                            "official_value": "A16 Bionic chip",
+                            "status": "Matched",
+                            "severity": "info",
+                            "explanation": "Confirmed by Apple tech specs.",
+                            "evidence_url": official_url,
+                            "evidence_snippet": "A16 Bionic chip",
+                        },
+                    ],
+                    "hidden_limitations": [],
+                }
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "conversation": [
+                        {
+                            "role": "assistant",
+                            "content": [{"type": "paragraph", "text": llm_json}],
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    app, service = _build_full_service(handler, enable_llm=True)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as api:
+        r = await api.post(
+            "/api/v1/investigations",
+            json={"url": "https://www.amazon.in/dp/B0CHX2F5QT"},
+        )
+        done = await _poll_until_done(api, r.json()["id"])
+
+        sp = done["spec_result"]
+        # Ungrounded Battery claim (3349 mAh is NOT in official_apple_iphone15.html) MUST be rejected
+        assert all(c["attribute"] != "Battery" for c in sp["claims"])
+        assert sp["counts"]["contradiction"] == 0
+        # Grounded Processor claim ("A16 Bionic chip" IS in official_apple_iphone15.html) MUST be accepted
+        proc = [c for c in sp["claims"] if c["attribute"] == "Processor"]
+        assert len(proc) == 1
+        assert proc[0]["status"] == "Matched"
+
+    await service.aclose()
+
+
+def test_camera_dual_depth_vs_triple_ultrawide_macro_is_contradiction() -> None:
+    from app.services.specpolice import _compare_values
+
+    status, severity, explanation = _compare_values(
+        "Camera",
+        "108 MP + 2 MP depth dual camera",
+        "108 MP main + 8 MP ultrawide + 2 MP macro triple camera",
+        variant_mismatch=False,
+    )
+    assert status == "Contradiction"
+    assert severity == "high"
+    assert "2-camera" in explanation or "mismatch" in explanation.lower()
+
+    # Also test exact Flipkart Redmi Note 13 5G vs Xiaomi India wording
+    status2, _, _ = _compare_values(
+        "Camera",
+        "108MP + 2MP (Dual Camera Setup: 108MP Main Camera + 2MP Depth Sensor)",
+        "108MP Main Camera(f/1.75) 3X In-Sensor Zoom 6P Lens 8MP Ultra-Wide Camera (f/2.2) 2MP Macro Camera (f/2.4) LED flash",
+        variant_mismatch=False,
+    )
+    assert status2 == "Contradiction"
+
+
+def test_camera_main_sensor_only_is_not_flagged_as_contradiction() -> None:
+    from app.services.specpolice import _compare_values
+
+    status, _, _ = _compare_values(
+        "Camera",
+        "108 MP main camera",
+        "108 MP main + 8 MP ultrawide + 2 MP macro triple camera",
+        variant_mismatch=False,
+    )
+    assert status != "Contradiction"
+    assert status == "Matched"
+
+
+def test_user_interface_not_matched_as_connectivity_and_combined_for_os() -> None:
+    from app.services.specpolice import (
+        _combined_marketplace_os_value,
+        _compare_values,
+        _find_spec_by_canonical,
+    )
+
+    specs = {
+        "Operating System": "Android 13",
+        "User Interface": "MIUI 14 (Based on Android 13)",
+        "Supported Networks": "5G, 4G LTE, WCDMA, GSM",
+    }
+
+    # User Interface must never leak into Connectivity
+    conn = _find_spec_by_canonical(specs, "Connectivity")
+    assert conn == "5G, 4G LTE, WCDMA, GSM"
+
+    # Even if only User Interface is present, Connectivity stays None
+    assert _find_spec_by_canonical({"User Interface": "MIUI 14"}, "Connectivity") is None
+
+    # Operating System combines User Interface and matches official MIUI 14
+    combined_os = _combined_marketplace_os_value(specs)
+    assert combined_os == "MIUI 14 (Based on Android 13)"
+    status, _, _ = _compare_values("Operating System", combined_os, "MIUI 14", variant_mismatch=False)
+    assert status == "Matched"
+
+
+def test_android_version_vs_oem_skin_is_not_contradiction() -> None:
+    from app.services.specpolice import _compare_values
+
+    # Android 13 vs MIUI 14 must NOT flag a numeric contradiction (13 != 14)
+    status, _, _ = _compare_values("Operating System", "Android 13", "MIUI 14", variant_mismatch=False)
+    assert status == "Ambiguous"
+
+    # Real Android version mismatch or OS family mismatch must still flag Contradiction
+    status_ver, _, _ = _compare_values("Operating System", "Android 14", "Android 13", variant_mismatch=False)
+    assert status_ver == "Contradiction"
+
+    status_fam, _, _ = _compare_values("Operating System", "Windows 11 Home", "FreeDOS", variant_mismatch=False)
+    assert status_fam == "Contradiction"
