@@ -16,9 +16,9 @@ export default defineConfig({
     },
   }),
   manifest: {
-    name: 'JU-VERSE',
+    name: 'Parakh360',
     description:
-      'Product specification verification, packaged-food label checking, and ownership-cost analysis for Amazon India, Flipkart, Instamart, and Blinkit.',
+      'AI-powered pre-purchase intelligence: specification verification, packaged-food label checking, buyer risk alerts, and ownership-cost analysis.',
     version: '0.1.0',
     icons: {
       16: 'icon/16.png',
@@ -32,7 +32,7 @@ export default defineConfig({
       'http://127.0.0.1:8000/*',
     ],
     action: {
-      default_title: 'Open JU-VERSE Side Panel',
+      default_title: 'Open Parakh360 Side Panel',
     },
   },
 });
