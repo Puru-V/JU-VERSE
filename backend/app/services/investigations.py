@@ -110,6 +110,7 @@ class InvestigationService:
             scrapingdog_client=client,
             cache_store=cache_store,
             cache_ttl_hours=cfg.manufacturer_cache_ttl_hours,
+            enable_rescue_agent=True,
         )
         llm_adapter = LLMAdapter.from_settings(client, cfg)
         community_service = CommunityNotesService(

@@ -683,3 +683,175 @@ def test_android_version_vs_oem_skin_is_not_contradiction() -> None:
 
     status_fam, _, _ = _compare_values("Operating System", "Windows 11 Home", "FreeDOS", variant_mismatch=False)
     assert status_fam == "Contradiction"
+
+
+@pytest.mark.asyncio
+async def test_rescue_agent_retries_js_render_when_official_brand_page_is_empty_spa() -> None:
+    scrape_calls: list[dict[str, str]] = []
+    hp_url = "https://support.hp.com/in-en/document/deskjet-2331-specs"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/google":
+            return httpx.Response(
+                200,
+                json={
+                    "organic_results": [
+                        {
+                            "title": "HP DeskJet 2331 Specifications | HP Support",
+                            "link": hp_url,
+                            "snippet": "Official HP India specifications.",
+                        }
+                    ]
+                },
+            )
+        if request.url.path == "/scrape":
+            params = dict(request.url.params)
+            scrape_calls.append(params)
+            if params.get("dynamic") == "true":
+                return httpx.Response(
+                    200,
+                    text=(
+                        "<html><head><title>HP DeskJet 2331 Specs</title></head>"
+                        "<body><table>"
+                        "<tr><th>Connectivity</th><td>1 Hi-Speed USB 2.0 (No Wi-Fi)</td></tr>"
+                        "<tr><th>Duplex Printing</th><td>Manual</td></tr>"
+                        "</table>"
+                        "<p>USB cable not included; sold separately.</p>"
+                        "</body></html>"
+                    ),
+                )
+            # Static first attempt returns an empty SPA shell
+            return httpx.Response(
+                200,
+                text="<html><head><title>HP Support</title></head><body><div id='root'></div></body></html>",
+            )
+        return httpx.Response(404)
+
+    cache = InMemoryCacheStore()
+    async with ScrapingdogClient(
+        api_key="mock-key",
+        transport=httpx.MockTransport(handler),
+        max_retries=1,
+    ) as client:
+        discovery = ManufacturerDiscoveryService(
+            scrapingdog_client=client,
+            cache_store=cache,
+            enable_rescue_agent=True,
+        )
+        res = await discovery.discover_official_specs(
+            brand="HP",
+            model="DeskJet 2331",
+            category="printers",
+        )
+        assert len(res.documents) == 1
+        assert res.documents[0].url == hp_url
+        assert "Connectivity" in res.documents[0].specs
+        assert "USB 2.0" in res.documents[0].specs["Connectivity"]
+        # Verified static first, then 1 bounded dynamic=true retry
+        assert len(scrape_calls) == 2
+        assert scrape_calls[0].get("dynamic") == "false"
+        assert scrape_calls[1].get("dynamic") == "true"
+
+        # Cached repeat hits cache with zero extra calls
+        cached = await discovery.discover_official_specs(
+            brand="HP",
+            model="DeskJet 2331",
+            category="printers",
+        )
+        assert cached.cache_hit is True
+        assert len(scrape_calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_rescue_agent_uses_google_ai_mode_only_when_official_domain_cited_and_rejects_third_party() -> None:
+    def third_party_only_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/google":
+            return httpx.Response(200, json={"organic_results": []})
+        if request.url.path == "/google/ai_mode":
+            return httpx.Response(
+                200,
+                json={
+                    "text_blocks": [
+                        {"type": "paragraph", "snippet": "Connectivity: USB 2.0 only."}
+                    ],
+                    "references": [
+                        {
+                            "title": "HP DeskJet 2331 review - 91mobiles",
+                            "link": "https://www.91mobiles.com/hp-deskjet-2331",
+                            "snippet": "Third party site must be rejected.",
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    def official_cited_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/google":
+            return httpx.Response(200, json={"organic_results": []})
+        if request.url.path == "/google/ai_mode":
+            return httpx.Response(
+                200,
+                json={
+                    "text_blocks": [
+                        {"type": "paragraph", "snippet": "HP DeskJet 2331 official technical specifications:"},
+                        {
+                            "type": "list",
+                            "list": [
+                                {"snippet": "Connectivity: 1 Hi-Speed USB 2.0 (No Wi-Fi)"},
+                                {"snippet": "Duplex Printing: Manual"},
+                                {"snippet": "Box Contents: USB cable not included in box, sold separately."},
+                            ],
+                        },
+                    ],
+                    "references": [
+                        {
+                            "title": "HP DeskJet 2331 Specifications - HP Support India",
+                            "link": "https://support.hp.com/in-en/document/ish_deskjet_2331",
+                            "snippet": "Official HP India specification page.",
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    # 1) Third-party reference only -> MUST reject (no fabrication!)
+    async with ScrapingdogClient(
+        api_key="mock-key",
+        transport=httpx.MockTransport(third_party_only_handler),
+        max_retries=1,
+    ) as client_tp:
+        disc_tp = ManufacturerDiscoveryService(
+            scrapingdog_client=client_tp,
+            cache_store=InMemoryCacheStore(),
+            enable_rescue_agent=True,
+        )
+        res_tp = await disc_tp.discover_official_specs(
+            brand="HP",
+            model="DeskJet 2331",
+            category="printers",
+        )
+        assert res_tp.documents == []
+
+    # 2) Official support.hp.com reference -> ACCEPTED, structured specs & caveat extracted
+    async with ScrapingdogClient(
+        api_key="mock-key",
+        transport=httpx.MockTransport(official_cited_handler),
+        max_retries=1,
+    ) as client_ok:
+        disc_ok = ManufacturerDiscoveryService(
+            scrapingdog_client=client_ok,
+            cache_store=InMemoryCacheStore(),
+            enable_rescue_agent=True,
+        )
+        res_ok = await disc_ok.discover_official_specs(
+            brand="HP",
+            model="DeskJet 2331",
+            category="printers",
+        )
+        assert len(res_ok.documents) == 1
+        doc = res_ok.documents[0]
+        assert doc.url == "https://support.hp.com/in-en/document/ish_deskjet_2331"
+        assert doc.source_type == "manufacturer_manual"
+        assert doc.specs.get("Connectivity") == "1 Hi-Speed USB 2.0 (No Wi-Fi)"
+        assert doc.specs.get("Duplex Printing") == "Manual"
+        assert any("sold separately" in n.lower() for n in doc.limitation_notes)

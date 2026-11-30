@@ -483,10 +483,107 @@ def parse_official_page_html(
     )
 
 
+def parse_ai_mode_official_document(
+    text_blocks: list[str],
+    references: list[dict[str, Any]],
+    *,
+    brand: str | None,
+    model: str | None,
+    model_number: str | None = None,
+) -> OfficialSourceDocument | None:
+    """
+    Bounded AI Mode Official-Spec Rescue parser.
+    STRICT ANTI-FABRICATION RULE:
+    Accepts Google AI Mode text ONLY when `references[]` cites a real official
+    manufacturer URL for `brand` (never third-party retailers/blogs or ungrounded text).
+    """
+    if not text_blocks or not references or not brand:
+        return None
+
+    best_score = -1
+    best_ref: dict[str, Any] | None = None
+    best_is_support = False
+
+    for ref in references:
+        link = str(ref.get("link") or "").strip()
+        if not link:
+            continue
+        candidate = GoogleSearchResult(
+            title=str(ref.get("title") or link),
+            link=link,
+            snippet=str(ref.get("snippet") or ""),
+        )
+        score = _score_candidate(
+            candidate,
+            brand=brand,
+            model=model,
+            model_number=model_number,
+        )
+        if score > best_score:
+            _, is_support = is_official_manufacturer_url(link, brand)
+            best_score = score
+            best_ref = ref
+            best_is_support = is_support
+
+    if best_ref is None or best_score < 0:
+        return None
+
+    joined_lines: list[str] = []
+    specs: dict[str, str] = {}
+    limitation_notes: list[str] = []
+
+    for block in text_blocks:
+        clean_block = _clean_text(block.lstrip("-•* ").replace("**", ""))
+        if not clean_block:
+            continue
+        joined_lines.append(clean_block)
+
+        if ":" in clean_block and len(clean_block) <= 240:
+            k, v = clean_block.split(":", 1)
+            k = k.strip().rstrip(":")
+            v = v.strip()
+            if 2 <= len(k) <= 60 and 1 <= len(v) <= 200 and k not in specs:
+                specs[k] = v
+
+        low = clean_block.lower()
+        if (
+            18 <= len(clean_block) <= 320
+            and any(kw in low for kw in LIMITATION_KEYWORDS)
+            and clean_block not in limitation_notes
+            and len(limitation_notes) < 8
+        ):
+            limitation_notes.append(clean_block)
+
+    full_text = " ".join(joined_lines)
+    if len(specs) < 3 and full_text:
+        for sec_k, sec_v in extract_text_section_specs(full_text).items():
+            if sec_k not in specs:
+                specs[sec_k] = sec_v
+
+    if not specs and len(full_text) < 80:
+        return None
+
+    official_url = str(best_ref.get("link") or "").strip()
+    official_title = _clean_text(str(best_ref.get("title") or official_url))
+    return OfficialSourceDocument(
+        url=official_url,
+        title=official_title or official_url,
+        source_type="manufacturer_manual" if best_is_support else "manufacturer_official",
+        specs=specs,
+        text_excerpt=full_text[:5500],
+        limitation_notes=limitation_notes,
+        retrieved_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+
 class ManufacturerDiscoveryService:
     """
     Discovers and fetches official manufacturer specifications & fallback support/manual
     documentation using Scrapingdog Google Search + Web Scraper APIs, cached in PostgreSQL TTL.
+    When `enable_rescue_agent=True`, performs a bounded 2-step rescue ONLY if the fast static
+    path yields no usable official specs:
+      1) Single JS-render retry (`dynamic=true`) on an empty official SPA page.
+      2) Single Google AI Mode query strictly gated on an official manufacturer reference URL.
     """
 
     def __init__(
@@ -496,11 +593,13 @@ class ManufacturerDiscoveryService:
         cache_store: CacheStore,
         cache_ttl_hours: int = 168,
         max_pages_to_fetch: int = 1,
+        enable_rescue_agent: bool = False,
     ) -> None:
         self._scrapingdog = scrapingdog_client
         self._cache = cache_store
         self._cache_ttl_hours = cache_ttl_hours
         self._max_pages = max(1, min(max_pages_to_fetch, 2))
+        self._enable_rescue_agent = enable_rescue_agent
 
     async def discover_official_specs(
         self,
@@ -650,7 +749,41 @@ class ManufacturerDiscoveryService:
                         "manufacturer_manual" if is_support else "manufacturer_official"
                     ),
                 )
-                # Preserve search snippet if page text was JS-empty
+                # Bounded Rescue Step A: 1 JS-render retry when an official brand page returns an empty SPA shell
+                if (
+                    self._enable_rescue_agent
+                    and idx == 0
+                    and len(doc.specs) == 0
+                    and len(doc.text_excerpt) < 300
+                ):
+                    try:
+                        rendered_html = await self._scrapingdog.fetch_product_page_html(
+                            candidate.link,
+                            dynamic=True,
+                            wait_ms=3000,
+                        )
+                        rendered_doc = parse_official_page_html(
+                            rendered_html,
+                            url=candidate.link,
+                            fallback_title=candidate.title,
+                            source_type=(
+                                "manufacturer_manual"
+                                if is_support
+                                else "manufacturer_official"
+                            ),
+                        )
+                        if len(rendered_doc.specs) > len(doc.specs) or len(
+                            rendered_doc.text_excerpt
+                        ) > len(doc.text_excerpt):
+                            doc = rendered_doc
+                    except ScrapingdogError as render_exc:
+                        logger.info(
+                            "JS-render rescue skipped for %s: %s",
+                            candidate.link,
+                            render_exc,
+                        )
+
+                # Preserve search snippet if page text was still JS-empty
                 if len(doc.text_excerpt) < 200 and candidate.snippet:
                     doc.text_excerpt = f"{candidate.snippet}\n{doc.text_excerpt}".strip()
                 documents.append(doc)
@@ -671,6 +804,36 @@ class ManufacturerDiscoveryService:
                             limitation_notes=[],
                         )
                     )
+
+        # Bounded Rescue Step B: Google AI Mode official-domain rescue when static/JS discovery yielded no usable specs
+        has_usable_doc = any(
+            len(d.specs) >= 1 or len(d.text_excerpt) >= 300 for d in documents
+        )
+        if self._enable_rescue_agent and not has_usable_doc:
+            rescue_parts = [brand, model or ""]
+            if model_number and model_number.lower() not in (model or "").lower():
+                rescue_parts.append(model_number)
+            rescue_query = (
+                " ".join(p for p in rescue_parts if p).strip()
+                + " official technical specifications India"
+            )
+            queries.append(rescue_query)
+            try:
+                ai_res = await self._scrapingdog.query_google_ai_mode(
+                    rescue_query,
+                    country="in",
+                )
+                rescued_doc = parse_ai_mode_official_document(
+                    ai_res.text_blocks,
+                    ai_res.references,
+                    brand=brand,
+                    model=model,
+                    model_number=model_number,
+                )
+                if rescued_doc is not None:
+                    documents.insert(0, rescued_doc)
+            except ScrapingdogError as ai_exc:
+                logger.info("AI Mode official-spec rescue skipped: %s", ai_exc)
 
         ttl = self._cache_ttl_hours if documents else 6
         await self._cache.set(
