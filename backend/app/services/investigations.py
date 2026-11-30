@@ -24,6 +24,7 @@ from app.db.session import get_session_factory
 from app.schemas.afterbuy import UsagePresetId
 from app.schemas.compare import CompareResponse, RecentInvestigationItem
 from app.services.afterbuy import AfterBuyService
+from app.services.community_notes import CommunityNotesService
 from app.services.compare import CompareService, record_to_recent_item
 from app.services.food_checker import (
     FoodCheckerService,
@@ -111,9 +112,14 @@ class InvestigationService:
             cache_ttl_hours=cfg.manufacturer_cache_ttl_hours,
         )
         llm_adapter = LLMAdapter.from_settings(client, cfg)
+        community_service = CommunityNotesService(
+            scrapingdog_client=client,
+            cache_store=cache_store,
+        )
         specpolice = SpecPoliceService(
             discovery_service=discovery,
             llm_adapter=llm_adapter,
+            community_service=community_service,
         )
         food_checker = FoodCheckerService(
             scrapingdog_client=client,

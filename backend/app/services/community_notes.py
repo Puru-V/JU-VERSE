@@ -189,7 +189,7 @@ class CommunityNotesService:
         if not clean_name:
             return None
 
-        cache_key = f"community:{_slugify(clean_name)}"
+        cache_key = f"community:v2:{_slugify(clean_name)}"
         if not force_refresh and self._cache is not None:
             cached = await self._cache.get(cache_key)
             if isinstance(cached, dict):
@@ -198,7 +198,10 @@ class CommunityNotesService:
                 except Exception:
                     pass
 
-        query = f"{clean_name} reddit twitter user reviews pros cons taste issues"
+        query = (
+            f"{clean_name} reddit twitter reviews pros cons "
+            "fake counterfeit scam seller issues"
+        )
         try:
             ai_res = await self._scrapingdog.query_google_ai_mode(query, country="in")
         except ScrapingdogError as exc:

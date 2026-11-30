@@ -139,6 +139,31 @@ class CommunityNotes(BaseModel):
     retrieved_at: str
 
 
+class BuyerAlertSignal(BaseModel):
+    tier: Literal["verified_spec", "lab_report", "community_pattern"]
+    category: Literal[
+        "spec_contradiction",
+        "internal_contradiction",
+        "pack_mismatch",
+        "variant_risk",
+        "lab_failure",
+        "counterfeit_scam_reports",
+    ]
+    title: str
+    detail: str
+    verified: bool
+    evidence_urls: list[str] = Field(default_factory=list)
+
+
+class BuyerAlert(BaseModel):
+    level: Literal["caution", "high_risk"]
+    headline: str
+    summary: str
+    signals: list[BuyerAlertSignal] = Field(default_factory=list)
+    recommended_checks: list[str] = Field(default_factory=list)
+    disclaimer: str
+
+
 class ClaimCounts(BaseModel):
     matched: int = 0
     contradiction: int = 0
@@ -157,6 +182,7 @@ class SpecPoliceResult(BaseModel):
     food_check: FoodCheckResult | None = None
     lab_evidence: LabEvidence | None = None
     community_notes: CommunityNotes | None = None
+    buyer_alert: BuyerAlert | None = None
     manufacturer_cache_hit: bool = False
     llm_provider_used: str | None = None
     verified_at: str

@@ -26,6 +26,7 @@ from app.schemas.specpolice import (
     SpecPoliceResult,
     SpecPoliceVerdict,
 )
+from app.services.buyer_risk import evaluate_buyer_alert
 from app.services.community_notes import CommunityNotesService
 from app.services.lab_evidence import fetch_trustified_report_evidence
 from app.services.listing_parser import ExtractedListing
@@ -1611,6 +1612,16 @@ class FoodCheckerService:
                     }
                 )
 
+        buyer_alert = evaluate_buyer_alert(
+            identity=identity,
+            counts=counts,
+            claims=claims,
+            internal_contradictions=[],
+            food_check=food_result,
+            lab_evidence=lab_evidence,
+            community_notes=community_notes,
+        )
+
         spec_result = SpecPoliceResult(
             identity=identity,
             verdict=sp_verdict,
@@ -1622,6 +1633,7 @@ class FoodCheckerService:
             food_check=food_result,
             lab_evidence=lab_evidence,
             community_notes=community_notes,
+            buyer_alert=buyer_alert,
             manufacturer_cache_hit=cache_hit,
             llm_provider_used=llm_provider_used,
             verified_at=now_iso,

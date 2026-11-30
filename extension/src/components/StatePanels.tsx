@@ -19,6 +19,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type {
+  BuyerAlert,
   ClaimStatus,
   CommunityNotes,
   FoodCheckVerdict,
@@ -155,6 +156,127 @@ function ProductImageTile({
           </span>
         </div>
       )}
+    </div>
+  );
+}
+
+function BuyerAlertBanner({
+  alert,
+  onInspectSpecs,
+}: {
+  alert: BuyerAlert;
+  onInspectSpecs?: () => void;
+}) {
+  const isHighRisk = alert.level === 'high_risk';
+
+  return (
+    <div
+      role="alert"
+      className={`rounded-[11px] border p-4 space-y-2.5 text-[13px] ${
+        isHighRisk
+          ? 'border-[#F87171]/45 bg-[#2D171A]'
+          : 'border-[#FBBF24]/40 bg-[#332714]'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {isHighRisk ? (
+            <ShieldAlert
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-[#FCA5A5]"
+            />
+          ) : (
+            <AlertTriangle
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-[#FDE08D]"
+            />
+          )}
+          <span
+            className={`jv-meta ${
+              isHighRisk ? 'text-[#FCA5A5]' : 'text-[#FDE08D]'
+            }`}
+          >
+            {isHighRisk ? 'Buyer alert · High risk' : 'Buyer warning · Caution'}
+          </span>
+        </div>
+        <Badge variant={isHighRisk ? 'destructive' : 'warning'}>
+          {alert.signals.some((s) => s.verified)
+            ? `${alert.signals.length} risk signal${alert.signals.length === 1 ? '' : 's'}`
+            : 'Unverified community reports'}
+        </Badge>
+      </div>
+
+      <div className="space-y-1">
+        <h2 className="text-[16px] font-semibold leading-snug text-[#F4F6F8]">
+          {alert.headline}
+        </h2>
+        <p className="text-[12px] leading-relaxed text-[#F4F6F8]/85">
+          {alert.summary}
+        </p>
+      </div>
+
+      {alert.signals.length > 0 && (
+        <ul className="space-y-1.5">
+          {alert.signals.map((sig, idx) => (
+            <li
+              key={`${sig.category}-${idx}`}
+              className="rounded-[8px] border border-[#44474A]/80 bg-[#18191A]/85 px-3 py-2 space-y-1 text-[12px]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="font-medium text-[#F4F6F8]">{sig.title}</span>
+                <Badge variant={sig.verified ? 'destructive' : 'warning'}>
+                  {sig.verified ? 'Verified check' : 'Unverified community'}
+                </Badge>
+              </div>
+              <p className="text-[11px] leading-snug text-[#BAC3CD]">
+                {sig.detail}
+              </p>
+              {sig.evidence_urls.length > 0 && (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
+                  {sig.evidence_urls.slice(0, 2).map((url, urlIdx) => (
+                    <a
+                      key={`${url}-${urlIdx}`}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
+                    >
+                      <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                      {sig.verified ? 'Official / lab source' : `Post ${urlIdx + 1}`}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {alert.recommended_checks.length > 0 && (
+        <div className="space-y-1 border-t border-[#44474A]/70 pt-2">
+          <p className="jv-meta text-[#9BC3DD]">Before you buy</p>
+          <ul className="list-disc pl-4 space-y-0.5 text-[12px] text-[#F4F6F8]/90">
+            {alert.recommended_checks.map((tip, idx) => (
+              <li key={idx}>{tip}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#44474A]/70 pt-2">
+        <p className="text-[10px] leading-snug text-[#BAC3CD] flex-1 min-w-[180px]">
+          {alert.disclaimer}
+        </p>
+        {onInspectSpecs && (
+          <button
+            type="button"
+            onClick={onInspectSpecs}
+            className="shrink-0 text-[12px] font-medium text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
+          >
+            Inspect evidence
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -421,6 +543,13 @@ export function ListingOverviewPanel({
 
     return (
       <div className="space-y-2.5">
+        {sp?.buyer_alert && (
+          <BuyerAlertBanner
+            alert={sp.buyer_alert}
+            onInspectSpecs={onOpenSpecs}
+          />
+        )}
+
         {/* 2×2 Bento Grid for Packaged Food — Error Checking FIRST, Lab Report secondary (no Unit Value) */}
         <div className="jv-tiles">
           {/* Tile 1: Product Image */}
@@ -584,6 +713,13 @@ export function ListingOverviewPanel({
 
   return (
     <div className="space-y-2.5">
+      {sp?.buyer_alert && (
+        <BuyerAlertBanner
+          alert={sp.buyer_alert}
+          onInspectSpecs={onOpenSpecs}
+        />
+      )}
+
       {/* 2×2 Bento Grid: Image, Material Finding, Specs Summary, Ownership Estimate */}
       <div className="jv-tiles">
         {/* Tile 1: Product Image (with neutral category fallback) */}
@@ -763,6 +899,10 @@ export function SpecPolicePanel({
 
   return (
     <div className="space-y-2.5 text-[13px]">
+      {specResult.buyer_alert && (
+        <BuyerAlertBanner alert={specResult.buyer_alert} />
+      )}
+
       {/* Identity & Verdict Summary (Electronics/Appliances) */}
       {!isFood && (
         <div className="jv-box space-y-3">

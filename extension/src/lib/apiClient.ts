@@ -188,6 +188,30 @@ export interface CommunityNotes {
   retrieved_at: string;
 }
 
+export interface BuyerAlertSignal {
+  tier: 'verified_spec' | 'lab_report' | 'community_pattern';
+  category:
+    | 'spec_contradiction'
+    | 'internal_contradiction'
+    | 'pack_mismatch'
+    | 'variant_risk'
+    | 'lab_failure'
+    | 'counterfeit_scam_reports';
+  title: string;
+  detail: string;
+  verified: boolean;
+  evidence_urls: string[];
+}
+
+export interface BuyerAlert {
+  level: 'caution' | 'high_risk';
+  headline: string;
+  summary: string;
+  signals: BuyerAlertSignal[];
+  recommended_checks: string[];
+  disclaimer: string;
+}
+
 export interface SpecPoliceResult {
   identity: ProductIdentity;
   verdict: 'verified' | 'discrepancies_found' | 'partial' | 'unavailable';
@@ -204,6 +228,7 @@ export interface SpecPoliceResult {
   food_check?: FoodCheckResult | null;
   lab_evidence?: LabEvidence | null;
   community_notes?: CommunityNotes | null;
+  buyer_alert?: BuyerAlert | null;
   manufacturer_cache_hit: boolean;
   llm_provider_used: string | null;
   verified_at: string;

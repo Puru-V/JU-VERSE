@@ -22,6 +22,8 @@ from app.schemas.specpolice import (
     SpecPoliceResult,
     SpecPoliceVerdict,
 )
+from app.services.buyer_risk import evaluate_buyer_alert
+from app.services.community_notes import CommunityNotesService
 from app.services.listing_parser import ExtractedListing
 from app.services.manufacturer_discovery import (
     ManufacturerDiscoveryService,
@@ -961,9 +963,11 @@ class SpecPoliceService:
         *,
         discovery_service: ManufacturerDiscoveryService,
         llm_adapter: LLMAdapter | None = None,
+        community_service: CommunityNotesService | None = None,
     ) -> None:
         self._discovery = discovery_service
         self._llm = llm_adapter
+        self._community = community_service
 
     async def verify_listing(
         self,
@@ -1194,6 +1198,27 @@ class SpecPoliceService:
             has_official_docs=bool(official_docs),
         )
 
+        community_notes = None
+        if self._community is not None:
+            product_query = " ".join(
+                p for p in (identity.brand, identity.model) if p
+            ).strip() or listing.title
+            community_notes = await self._community.fetch_notes(
+                brand=identity.brand,
+                product_name=product_query,
+                force_refresh=force_refresh,
+            )
+
+        buyer_alert = evaluate_buyer_alert(
+            identity=identity,
+            counts=counts,
+            claims=claims,
+            internal_contradictions=internal_contradictions,
+            food_check=None,
+            lab_evidence=None,
+            community_notes=community_notes,
+        )
+
         result = SpecPoliceResult(
             identity=identity,
             verdict=verdict,
@@ -1202,6 +1227,8 @@ class SpecPoliceService:
             claims=claims,
             internal_contradictions=internal_contradictions,
             hidden_limitations=hidden_limitations,
+            community_notes=community_notes,
+            buyer_alert=buyer_alert,
             manufacturer_cache_hit=discovery.cache_hit,
             llm_provider_used=llm_provider_used,
             verified_at=now_iso,
@@ -1217,6 +1244,17 @@ class SpecPoliceService:
             }
             for doc in official_docs
         ]
+        if community_notes is not None:
+            for c_src in community_notes.sources:
+                official_sources.append(
+                    {
+                        "title": f"{c_src.platform.title()} Discussion — {c_src.title}",
+                        "url": c_src.url,
+                        "source_type": "other",
+                        "marketplace": None,
+                        "fetched_at": community_notes.retrieved_at,
+                    }
+                )
 
         return result, official_sources
 
