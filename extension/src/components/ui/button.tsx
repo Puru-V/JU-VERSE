@@ -4,19 +4,21 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-900 disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
+  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#67A3D4] focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
   {
     variants: {
       variant: {
-        default: 'bg-zinc-900 text-zinc-50 hover:bg-zinc-800',
+        default:
+          'bg-[#9BC3DD] text-[#0D1726] hover:bg-[#B2D3E8] active:bg-[#88B5D3]',
         outline:
-          'border border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50',
-        ghost: 'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900',
+          'border border-[#44474A] bg-[#242629] text-[#F4F6F8] hover:bg-[#2E3136] font-medium',
+        ghost:
+          'text-[#BAC3CD] hover:bg-[#242629] hover:text-[#F4F6F8] font-medium',
       },
       size: {
-        default: 'h-8 px-3 py-1.5',
-        sm: 'h-7 px-2.5 text-xs',
-        icon: 'h-7 w-7',
+        default: 'h-9 px-4 py-2',
+        sm: 'h-7 px-3 text-[12px]',
+        icon: 'h-7 w-7 rounded-[6px]',
       },
     },
     defaultVariants: {

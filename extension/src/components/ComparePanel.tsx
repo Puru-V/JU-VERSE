@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
-  Scale,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,30 +18,13 @@ import {
   getEligibleRecentItems,
   getSelectedAnchorCategory,
 } from '@/lib/compareUtils';
+import { formatInrCurrency, formatMarketplaceName } from '@/lib/formatters';
 import { useAppStore } from '@/store/useAppStore';
 
-function formatInr(amount: number | null): string {
-  if (amount === null || Number.isNaN(amount)) return '—';
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
-
-function formatMarketplace(mp: string): string {
-  switch (mp) {
-    case 'amazon_in':
-      return 'Amazon IN';
-    case 'flipkart':
-      return 'Flipkart';
-    case 'instamart':
-      return 'Instamart';
-    case 'blinkit':
-      return 'Blinkit';
-    default:
-      return mp;
-  }
+export interface PersonalEstimateNote {
+  investigationId: string;
+  productTitle: string;
+  excludedAmountLabel: string;
 }
 
 const PRESETS: { id: UsagePresetId; label: string }[] = [
@@ -69,26 +51,26 @@ function CompareTable({
   if (rows.length === 0) return null;
   return (
     <div className="overflow-x-auto">
-      <table className="w-full table-fixed border-collapse text-[11px]">
+      <table className="w-full table-fixed border-collapse text-[12px]">
         <thead>
-          <tr className="border-b border-zinc-200 bg-zinc-50">
-            <th className="w-[30%] px-2 py-1.5 text-left font-semibold text-zinc-600">
+          <tr className="border-b border-[#44474A] bg-[#1D2024]">
+            <th className="w-[30%] px-2.5 py-2 text-left font-medium text-[#BAC3CD]">
               {metricHeader}
             </th>
             {items.map((item) => (
               <th
                 key={item.investigation_id}
-                className="px-2 py-1.5 text-left font-semibold text-zinc-900 break-words"
+                className="px-2.5 py-2 text-left font-semibold text-[#F4F6F8] break-words"
               >
                 {item.short_label}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-zinc-100">
+        <tbody className="divide-y divide-[#343638]">
           {rows.map((row) => (
             <tr key={row.metric}>
-              <td className="px-2 py-1.5 align-top font-medium text-zinc-600 break-words">
+              <td className="px-2.5 py-2 align-top text-[#BAC3CD] break-words">
                 {row.metric}
               </td>
               {items.map((item) => {
@@ -96,10 +78,10 @@ function CompareTable({
                 return (
                   <td
                     key={item.investigation_id}
-                    className={`px-2 py-1.5 align-top break-words ${
+                    className={`px-2.5 py-2 align-top break-words ${
                       isWinner
-                        ? 'bg-emerald-50 font-semibold text-emerald-900'
-                        : 'text-zinc-900'
+                        ? 'bg-[#29364B] font-semibold text-[#F4F6F8]'
+                        : 'text-[#F4F6F8]'
                     }`}
                   >
                     {row.values[item.investigation_id] ?? '—'}
@@ -114,7 +96,13 @@ function CompareTable({
   );
 }
 
-export function ComparePanel() {
+export function ComparePanel({
+  personalEstimateNote = null,
+  onAdjustEstimate,
+}: {
+  personalEstimateNote?: PersonalEstimateNote | null;
+  onAdjustEstimate?: () => void;
+}) {
   const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
 
   const recentInvestigations = useAppStore((s) => s.recentInvestigations);
@@ -173,7 +161,7 @@ export function ComparePanel() {
   );
 
   return (
-    <div className="space-y-2.5 text-xs">
+    <div className="space-y-2.5 text-[13px]">
       {compareError && (
         <ErrorPanel
           title="Comparison error"
@@ -182,21 +170,53 @@ export function ComparePanel() {
         />
       )}
 
-      {/* Investigated Products Selector */}
-      <div className="rounded-md border border-zinc-200 bg-white p-2.5 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Scale className="h-3.5 w-3.5 shrink-0 text-zinc-900" />
-            <span className="font-semibold text-zinc-900 truncate">
-              Select 2–3 Products ({selectedCompareIds.length}/3)
+      {/* Personal Estimate Notice (Compare always displays saved standard totals) */}
+      {personalEstimateNote && !isFoodCompare && (
+        <div className="jv-box border border-[#67A3D4]/40 bg-[#0D1726] space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="jv-meta text-[#9BC3DD]">Standard totals shown</span>
+            <Badge variant="accent">Personal estimate active</Badge>
+          </div>
+          <p className="text-[12px] leading-snug text-[#BAC3CD]">
+            Your local personal estimate excludes a{' '}
+            <strong className="text-[#F4F6F8]">
+              {personalEstimateNote.excludedAmountLabel}
+            </strong>{' '}
+            adapter on{' '}
+            <span className="text-[#F4F6F8]">
+              {personalEstimateNote.productTitle}
             </span>
+            . Comparison totals below use saved standard estimates.
+          </p>
+          {onAdjustEstimate && (
+            <button
+              type="button"
+              onClick={onAdjustEstimate}
+              className="text-[12px] text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
+            >
+              Adjust adapter assumption
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Checked Products Picker */}
+      <div className="jv-box space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="jv-meta block">
+              Checked products ({selectedCompareIds.length}/3)
+            </span>
+            <h2 className="text-[16px] font-medium text-[#F4F6F8] leading-snug">
+              Compare products
+            </h2>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {selectedCompareIds.length > 0 && (
               <button
                 type="button"
                 onClick={clearCompareSelection}
-                className="rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+                className="rounded px-2 py-1 text-[11px] font-medium text-[#9BC3DD] hover:bg-[#29364B]"
               >
                 Clear
               </button>
@@ -204,27 +224,27 @@ export function ComparePanel() {
             <Button
               variant="ghost"
               size="icon"
-              title="Refresh investigated products"
+              aria-label="Refresh checked products"
+              title="Refresh checked products"
               onClick={() => void loadRecentInvestigations()}
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
             </Button>
           </div>
         </div>
 
         {anchorCategory && (
-          <div className="flex items-center justify-between gap-2 rounded bg-zinc-50 border border-zinc-200 px-2 py-1 text-[11px] text-zinc-700">
+          <div className="flex items-center justify-between gap-2 rounded-[7px] border border-[#35393C] bg-[#18191A] px-2.5 py-1.5 text-[12px] text-[#BAC3CD]">
             <span>
-              Comparing{' '}
-              <strong className="font-semibold text-zinc-900">
+              Category:{' '}
+              <strong className="font-medium text-[#F4F6F8]">
                 {formatCategoryPlural(anchorCategory)}
               </strong>
-              .
             </span>
             <button
               type="button"
               onClick={clearCompareSelection}
-              className="text-[10px] font-medium text-zinc-600 underline hover:text-zinc-900 cursor-pointer"
+              className="text-[11px] text-[#9BC3DD] underline underline-offset-2 hover:text-[#C4DFEF]"
             >
               All categories
             </button>
@@ -233,17 +253,17 @@ export function ComparePanel() {
 
         {recentInvestigations.length === 0 ? (
           <EmptyPanel
-            title="Investigate at least 2 products"
-            message="Run investigations on 2 or more Amazon India / Flipkart product pages in the same category to compare them side by side."
+            title="Check at least 2 products"
+            message="Run checks on 2 or more product pages in the same category to compare them side by side."
           />
         ) : eligible.length === 0 && unavailable.length === 0 ? (
           <EmptyPanel
             title="No comparable products yet"
-            message="Investigate at least 2 products in the same category to compare them."
+            message="Check at least 2 products in the same category to compare them."
           />
         ) : (
           <>
-            <div className="max-h-40 overflow-y-auto divide-y divide-zinc-100 border border-zinc-200 rounded">
+            <div className="max-h-44 overflow-y-auto divide-y divide-[#343638] rounded-[8px] border border-[#35393C] bg-[#18191A]">
               {eligible.map((item) => {
                 const selected = selectedCompareIds.includes(
                   item.investigation_id,
@@ -252,38 +272,40 @@ export function ComparePanel() {
                   <button
                     key={item.investigation_id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => toggleCompareId(item.investigation_id)}
-                    className={`flex w-full items-start gap-2 px-2 py-1.5 text-left transition-colors cursor-pointer ${
-                      selected ? 'bg-zinc-100' : 'bg-white hover:bg-zinc-50'
+                    className={`flex w-full items-start gap-2.5 px-2.5 py-2 text-left transition-colors ${
+                      selected
+                        ? 'bg-[#29364B]/80'
+                        : 'bg-transparent hover:bg-[#242629]'
                     }`}
                   >
                     <span
-                      className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                      aria-hidden="true"
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border ${
                         selected
-                          ? 'border-zinc-900 bg-zinc-900 text-white'
-                          : 'border-zinc-300 bg-white'
+                          ? 'border-[#9BC3DD] bg-[#9BC3DD] text-[#0D1726]'
+                          : 'border-[#44474A] bg-[#18191A]'
                       }`}
                     >
-                      {selected && <Check className="h-2.5 w-2.5" />}
+                      {selected && <Check className="h-3 w-3 stroke-[2.5]" />}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11px] font-medium text-zinc-900">
+                      <p className="truncate text-[12px] font-medium text-[#F4F6F8]">
                         {item.title}
                       </p>
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-zinc-500">
-                        <span>{formatMarketplace(item.marketplace)}</span>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#BAC3CD]">
+                        <span>{formatMarketplaceName(item.marketplace)}</span>
                         {!anchorCategory && (
                           <>
-                            <span>•</span>
-                            <span className="text-zinc-600">
-                              {formatCategorySingular(item.category)}
-                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatCategorySingular(item.category)}</span>
                           </>
                         )}
-                        <span>•</span>
-                        <span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">
                           {item.upfront_price_inr !== null
-                            ? formatInr(item.upfront_price_inr)
+                            ? formatInrCurrency(item.upfront_price_inr)
                             : item.category === 'packaged_food'
                               ? 'Price unavailable'
                               : 'Price unavailable · Running costs only'}
@@ -298,18 +320,18 @@ export function ComparePanel() {
                 <div
                   key={item.investigation_id}
                   aria-disabled="true"
-                  className="flex w-full items-start gap-2 bg-zinc-50/70 px-2 py-1.5 text-left opacity-70"
+                  className="flex w-full items-start gap-2 bg-[#18191A]/60 px-2.5 py-2 text-left opacity-60"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[11px] font-medium text-zinc-600">
+                    <p className="truncate text-[12px] font-medium text-[#BAC3CD]">
                       {item.title}
                     </p>
-                    <div className="flex items-center gap-1.5 text-[10px] text-zinc-500">
-                      <span>{formatMarketplace(item.marketplace)}</span>
-                      <span>•</span>
-                      <span className="rounded bg-zinc-200/80 px-1 py-0.2 text-[9px] font-medium text-zinc-700">
+                    <div className="flex items-center gap-1.5 text-[11px] text-[#BAC3CD]">
+                      <span>{formatMarketplaceName(item.marketplace)}</span>
+                      <span aria-hidden="true">·</span>
+                      <Badge variant="secondary" className="text-[10px]">
                         Category unavailable
-                      </span>
+                      </Badge>
                     </div>
                   </div>
                 </div>
@@ -317,40 +339,43 @@ export function ComparePanel() {
             </div>
 
             {anchorCategory && eligible.length < 2 && (
-              <p className="text-[11px] text-zinc-500">
-                Only 1 product investigated in{' '}
-                {formatCategoryPlural(anchorCategory)}. Clear selection to view
-                other categories.
+              <p className="text-[12px] text-[#BAC3CD]">
+                Only 1 checked product in {formatCategoryPlural(anchorCategory)}.
+                Check another or clear selection to view other categories.
               </p>
             )}
 
-            <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               {!isFoodCompare ? (
                 <div className="flex gap-1" role="group" aria-label="Usage preset">
-                  {PRESETS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        if (selectedCompareIds.length >= 2) {
-                          void runComparison(p.id);
-                        } else {
-                          setComparePreset(p.id);
-                        }
-                      }}
-                      className={`rounded border px-2 py-1 text-[10px] font-medium cursor-pointer ${
-                        comparePreset === p.id
-                          ? 'border-zinc-900 bg-zinc-900 text-white'
-                          : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
+                  {PRESETS.map((p) => {
+                    const active = comparePreset === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (selectedCompareIds.length >= 2) {
+                            void runComparison(p.id);
+                          } else {
+                            setComparePreset(p.id);
+                          }
+                        }}
+                        className={`rounded-[6px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[#9BC3DD] bg-[#9BC3DD] text-[#0D1726] font-semibold'
+                            : 'border-[#44474A] bg-[#18191A] text-[#BAC3CD] hover:text-[#F4F6F8]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
-                <span className="text-[10px] text-zinc-500">
-                  Compares nutrition, pack size &amp; lab reports
+                <span className="text-[11px] text-[#BAC3CD]">
+                  Nutrition, pack size &amp; lab reports
                 </span>
               )}
 
@@ -361,11 +386,11 @@ export function ComparePanel() {
               >
                 {isLoadingCompare ? (
                   <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
                     Comparing...
                   </>
                 ) : (
-                  'Compare'
+                  'Compare products'
                 )}
               </Button>
             </div>
@@ -373,59 +398,39 @@ export function ComparePanel() {
         )}
       </div>
 
-      {/* Buying Decision First */}
+      {/* Comparison Results */}
       {compareResult && (
         <>
-          {/* One-line Takeaway */}
+          {/* Takeaway Box */}
           <div
-            className={`rounded-md border p-2.5 space-y-1 ${
-              !isFoodCompare && hasSoleCostWinner
-                ? 'border-emerald-200 bg-emerald-50'
-                : 'border-zinc-200 bg-zinc-50'
+            className={`jv-box space-y-1.5 ${
+              !isFoodCompare && hasSoleCostWinner ? 'bg-[#0D1726]' : 'bg-[#242629]'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span
-                className={`text-[11px] font-semibold ${
-                  !isFoodCompare && hasSoleCostWinner
-                    ? 'text-emerald-950'
-                    : 'text-zinc-900'
-                }`}
-              >
-                Takeaway
-              </span>
-              <Badge
-                variant={
-                  !isFoodCompare && hasSoleCostWinner ? 'success' : 'secondary'
-                }
-              >
+              <span className="jv-meta text-[#9BC3DD]">Takeaway</span>
+              <Badge variant={hasSoleCostWinner ? 'accent' : 'secondary'}>
                 {isFoodCompare
                   ? 'Nutrition & value'
                   : `${PRESET_LABEL[compareResult.preset]} usage`}
               </Badge>
             </div>
-            <p
-              className={`text-[11px] leading-snug ${
-                !isFoodCompare && hasSoleCostWinner
-                  ? 'text-emerald-900'
-                  : 'text-zinc-700'
-              }`}
-            >
+            <p className="text-[13px] leading-snug text-[#F4F6F8]">
               {compareResult.takeaway}
             </p>
           </div>
 
           {!isFoodCompare && unpricedItems.length > 0 && (
-            <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-950">
+            <div className="rounded-[11px] border border-[#FBBF24]/35 bg-[#362B16] px-3.5 py-2.5 text-[12px] text-[#FDE08D]">
               <strong>Price unavailable · Running costs only:</strong>{' '}
               {unpricedItems.map((i) => i.short_label).join(', ')} excluded from
               total ownership cost rankings and savings claims.
             </div>
           )}
 
-          {/* Product Buying Decision Cards */}
+          {/* Product Summary Cards */}
           <div
-            className={`grid gap-2 ${
+            className={`grid gap-[7px] ${
               compareResult.items.length === 2 ? 'grid-cols-2' : 'grid-cols-1'
             }`}
           >
@@ -439,99 +444,83 @@ export function ComparePanel() {
               const isBestProteinValue =
                 isFoodCompare &&
                 costPerGramRow?.winner_id === item.investigation_id;
-              const cardHighlighted = isBest3Yr || isBestProteinValue;
+              const highlighted = isBest3Yr || isBestProteinValue;
               return (
                 <div
                   key={item.investigation_id}
-                  className={`min-w-0 rounded-md border p-2.5 space-y-2 ${
-                    cardHighlighted
-                      ? 'border-emerald-300 bg-emerald-50/40'
-                      : 'border-zinc-200 bg-white'
+                  className={`min-w-0 rounded-[11px] p-3.5 space-y-2.5 ${
+                    highlighted
+                      ? 'bg-[#29364B] border border-[#67A3D4]/40'
+                      : 'bg-[#242629]'
                   }`}
                 >
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-medium text-zinc-500">
-                        {formatMarketplace(item.marketplace)}
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="jv-meta text-[10px]">
+                        {formatMarketplaceName(item.marketplace)}
                       </span>
-                      {isBest3Yr && (
-                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-900">
-                          Lowest 3Y
-                        </span>
-                      )}
+                      {isBest3Yr && <Badge variant="accent">Lowest 3Y</Badge>}
                       {isBestProteinValue ? (
-                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-900">
-                          Best ₹/g
-                        </span>
+                        <Badge variant="accent">Best ₹/g</Badge>
                       ) : isBestProtein ? (
-                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-900">
-                          Higher protein
-                        </span>
+                        <Badge variant="accent">Higher protein</Badge>
                       ) : null}
                     </div>
                     <p
                       title={item.title}
-                      className="line-clamp-2 text-[11px] font-semibold leading-snug text-zinc-900"
+                      className="line-clamp-2 text-[13px] font-medium leading-snug text-[#F4F6F8]"
                     >
                       {item.title}
                     </p>
                   </div>
 
                   {isFoodCompare ? (
-                    <div className="space-y-1 border-t border-zinc-100 pt-1.5">
+                    <div className="space-y-1.5 border-t border-[#44474A] pt-2 text-[12px]">
                       <div className="flex items-baseline justify-between gap-1">
-                        <span className="text-[10px] text-zinc-500">Price</span>
-                        <span className="text-right text-[11px] font-medium text-zinc-900">
+                        <span className="text-[#BAC3CD]">Price</span>
+                        <span className="font-medium tabular-nums text-[#F4F6F8]">
                           {item.price_available
-                            ? formatInr(item.upfront_price_inr)
+                            ? formatInrCurrency(item.upfront_price_inr)
                             : 'Unavailable'}
                         </span>
                       </div>
                       {proteinRow && (
                         <div className="flex items-baseline justify-between gap-1">
-                          <span className="text-[10px] text-zinc-500">
-                            Protein
-                          </span>
-                          <span className="text-right text-[11px] font-bold text-zinc-900">
+                          <span className="text-[#BAC3CD]">Protein</span>
+                          <span className="font-semibold text-[#9BC3DD]">
                             {proteinRow.values[item.investigation_id] ?? '—'}
                           </span>
                         </div>
                       )}
                       {packSizeRow && (
                         <div className="flex items-baseline justify-between gap-1">
-                          <span className="text-[10px] text-zinc-500">Pack</span>
-                          <span className="text-right text-[11px] text-zinc-700">
+                          <span className="text-[#BAC3CD]">Pack</span>
+                          <span className="text-[#F4F6F8]">
                             {packSizeRow.values[item.investigation_id] ?? '—'}
                           </span>
                         </div>
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-1 border-t border-zinc-100 pt-1.5">
+                    <div className="space-y-1.5 border-t border-[#44474A] pt-2 text-[12px]">
                       <div className="flex items-baseline justify-between gap-1">
-                        <span className="text-[10px] text-zinc-500">Upfront</span>
-                        <span className="text-right text-[11px] font-medium text-zinc-900">
+                        <span className="text-[#BAC3CD]">Upfront</span>
+                        <span className="font-medium tabular-nums text-[#F4F6F8]">
                           {item.price_available
-                            ? formatInr(item.upfront_price_inr)
+                            ? formatInrCurrency(item.upfront_price_inr)
                             : 'Unavailable'}
                         </span>
                       </div>
                       <div className="flex items-baseline justify-between gap-1">
-                        <span className="text-[10px] text-zinc-500">
-                          Est. 3-yr
-                        </span>
-                        <span
-                          className={`text-right text-[12px] font-bold ${
-                            isBest3Yr ? 'text-emerald-800' : 'text-zinc-900'
-                          }`}
-                        >
+                        <span className="text-[#BAC3CD]">Est. 3-yr</span>
+                        <span className="text-[14px] font-semibold tabular-nums text-[#9BC3DD]">
                           {item.price_available
-                            ? formatInr(item.year_3_tco_inr)
-                            : `${formatInr(item.ongoing_3yr_inr)} running`}
+                            ? formatInrCurrency(item.year_3_tco_inr)
+                            : `${formatInrCurrency(item.ongoing_3yr_inr)} running`}
                         </span>
                       </div>
                       {!item.price_available && (
-                        <p className="text-[10px] text-amber-800">
+                        <p className="text-[10px] text-[#FDE08D]">
                           Price unavailable · Running costs only
                         </p>
                       )}
@@ -542,15 +531,15 @@ export function ComparePanel() {
             })}
           </div>
 
-          {/* Key Specs / Nutrition & Pack Comparison */}
+          {/* Key Specs / Nutrition Comparison */}
           {keySpecRows.length > 0 && (
-            <div className="rounded-md border border-zinc-200 bg-white overflow-hidden">
-              <div className="flex items-center justify-between border-b border-zinc-100 px-2.5 py-1.5">
-                <span className="text-[11px] font-semibold text-zinc-900">
-                  {isFoodCompare ? 'Nutrition & Pack Comparison' : 'Key specs'}
+            <div className="rounded-[11px] bg-[#242629] overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#343638] px-3.5 py-2.5">
+                <span className="text-[13px] font-medium text-[#F4F6F8]">
+                  {isFoodCompare ? 'Nutrition & pack comparison' : 'Key specs'}
                 </span>
                 {compareCategoryLabel && (
-                  <span className="text-[10px] capitalize text-zinc-500">
+                  <span className="jv-meta text-[10px]">
                     {compareCategoryLabel}
                   </span>
                 )}
@@ -563,39 +552,39 @@ export function ComparePanel() {
             </div>
           )}
 
-          {/* Collapsed More Details Section */}
-          <div className="rounded-md border border-zinc-200 bg-white overflow-hidden">
+          {/* Collapsible More Details */}
+          <div className="rounded-[11px] bg-[#242629] overflow-hidden">
             <button
               type="button"
               aria-expanded={moreDetailsOpen}
               onClick={() => setMoreDetailsOpen((open) => !open)}
-              className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-zinc-50 cursor-pointer"
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-3 text-left hover:bg-[#2B2E32]"
             >
               <div className="min-w-0">
-                <span className="block text-[11px] font-semibold text-zinc-900">
+                <span className="block text-[13px] font-medium text-[#F4F6F8]">
                   More details
                 </span>
-                <span className="block truncate text-[10px] text-zinc-500">
+                <span className="block truncate text-[11px] text-[#BAC3CD]">
                   {isFoodCompare
                     ? 'Label check, lab batch details & sources'
                     : '5-year totals, monthly estimates, full specs & sources'}
                 </span>
               </div>
               {moreDetailsOpen ? (
-                <ChevronUp className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                <ChevronUp aria-hidden="true" className="h-4 w-4 shrink-0 text-[#BAC3CD]" />
               ) : (
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-[#BAC3CD]" />
               )}
             </button>
 
             {moreDetailsOpen && (
-              <div className="border-t border-zinc-200 divide-y divide-zinc-200">
+              <div className="border-t border-[#343638] divide-y divide-[#343638]">
                 {detailRows.length > 0 && (
                   <div>
-                    <div className="bg-zinc-50/70 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                    <div className="bg-[#1D2024] px-3.5 py-1.5 jv-meta text-[10px]">
                       {isFoodCompare
-                        ? 'Label & Lab Details'
-                        : '5-Year, Monthly & Verification'}
+                        ? 'Label & lab details'
+                        : '5-year, monthly & verification'}
                     </div>
                     <CompareTable
                       rows={detailRows}
@@ -607,8 +596,8 @@ export function ComparePanel() {
 
                 {fullSpecRows.length > 0 && (
                   <div>
-                    <div className="bg-zinc-50/70 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
-                      {isFoodCompare ? 'All Product Details' : 'Full Spec Table'}
+                    <div className="bg-[#1D2024] px-3.5 py-1.5 jv-meta text-[10px]">
+                      {isFoodCompare ? 'All product details' : 'Full spec table'}
                     </div>
                     <CompareTable
                       rows={fullSpecRows}
@@ -619,16 +608,14 @@ export function ComparePanel() {
                 )}
 
                 {hasSources && (
-                  <div className="p-2.5 space-y-2">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
-                      Sources
-                    </div>
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="jv-meta text-[10px]">Sources</div>
                     {compareResult.items.map((item) => {
                       const links = item.sources ?? [];
                       if (links.length === 0) return null;
                       return (
                         <div key={item.investigation_id} className="space-y-1">
-                          <p className="text-[10px] font-semibold text-zinc-700">
+                          <p className="text-[11px] font-semibold text-[#F4F6F8]">
                             {item.short_label}
                           </p>
                           <ul className="space-y-1">
@@ -638,10 +625,13 @@ export function ComparePanel() {
                                   href={src.url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex max-w-full items-center gap-1 text-[11px] text-zinc-700 underline decoration-zinc-300 hover:text-zinc-950"
+                                  className="inline-flex max-w-full items-center gap-1 text-[12px] text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
                                 >
                                   <span className="truncate">{src.title}</span>
-                                  <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                  <ExternalLink
+                                    aria-hidden="true"
+                                    className="h-3 w-3 shrink-0"
+                                  />
                                 </a>
                               </li>
                             ))}

@@ -74,7 +74,7 @@ export function App() {
   }, [init, setActiveTab]);
 
   return (
-    <div className="flex h-screen w-full flex-col bg-white text-zinc-900">
+    <div className="flex h-screen w-full flex-col bg-[#18191A] text-[#F4F6F8]">
       <Header />
       {settingsOpen && <SettingsPanel />}
       <TabStatusBar />

@@ -18,18 +18,18 @@ export function SettingsPanel() {
   };
 
   return (
-    <section className="border-b border-zinc-200 bg-zinc-50 px-3 py-2.5 text-xs">
+    <section
+      aria-label="Backend settings"
+      className="border-b border-[#343638] bg-[#242629] px-4 py-3 text-xs"
+    >
       <form onSubmit={handleSave} className="space-y-2">
-        <div className="flex items-center justify-between">
-          <label
-            htmlFor="backend-url-input"
-            className="text-[11px] font-medium text-zinc-700"
-          >
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="backend-url-input" className="jv-meta">
             Local Backend URL
           </label>
           <button
             type="button"
-            className="text-[11px] text-zinc-500 underline hover:text-zinc-900 cursor-pointer"
+            className="text-[12px] text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
             onClick={() => setDraftUrl(DEFAULT_BACKEND_URL)}
           >
             Reset default
@@ -58,16 +58,16 @@ export function SettingsPanel() {
       </form>
 
       {systemStatus && (
-        <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-zinc-200 pt-2 text-[11px] text-zinc-600">
+        <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-[#343638] pt-2 text-[11px] text-[#BAC3CD]">
           <div>
-            <span className="text-zinc-400">DB:</span>{' '}
-            <span className="font-medium text-zinc-800">
+            <span className="jv-meta mr-1">DB</span>
+            <span className="font-medium text-[#F4F6F8]">
               {systemStatus.database.status}
             </span>
           </div>
           <div>
-            <span className="text-zinc-400">Scrapingdog:</span>{' '}
-            <span className="font-medium text-zinc-800">
+            <span className="jv-meta mr-1">Scrapingdog</span>
+            <span className="font-medium text-[#F4F6F8]">
               {systemStatus.scrapingdog.configured ? 'configured' : 'not set'}
             </span>
           </div>

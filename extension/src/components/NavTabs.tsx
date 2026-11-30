@@ -1,4 +1,5 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Button } from '@/components/ui/button';
 import { ComparePanel } from '@/components/ComparePanel';
 import { CostsPanel } from '@/components/CostsPanel';
 import {
@@ -10,12 +11,18 @@ import {
   SourcesPanel,
   SpecPolicePanel,
 } from '@/components/StatePanels';
+import { computeAdjustedCostResult } from '@/lib/costAdjustment';
+import { formatInrCurrency } from '@/lib/formatters';
+import { isValidPincode } from '@/lib/urlParser';
 import { useAppStore, type NavSection } from '@/store/useAppStore';
 
 export function NavTabs() {
   const activeSection = useAppStore((s) => s.activeSection);
   const setActiveSection = useAppStore((s) => s.setActiveSection);
   const parsedUrl = useAppStore((s) => s.parsedUrl);
+  const deliveryPincode = useAppStore((s) => s.deliveryPincode);
+  const detectedLat = useAppStore((s) => s.detectedLat);
+  const detectedLng = useAppStore((s) => s.detectedLng);
   const backendState = useAppStore((s) => s.backendState);
   const backendError = useAppStore((s) => s.backendError);
   const checkBackendStatus = useAppStore((s) => s.checkBackendStatus);
@@ -23,6 +30,13 @@ export function NavTabs() {
   const isSubmitting = useAppStore((s) => s.isSubmitting);
   const isRecalculatingCosts = useAppStore((s) => s.isRecalculatingCosts);
   const investigationError = useAppStore((s) => s.investigationError);
+  const ownedAdapterByInvestigationId = useAppStore(
+    (s) => s.ownedAdapterByInvestigationId,
+  );
+  const setOwnedAdapter = useAppStore((s) => s.setOwnedAdapter);
+  const investigateCurrentProduct = useAppStore(
+    (s) => s.investigateCurrentProduct,
+  );
   const retryCurrentInvestigation = useAppStore(
     (s) => s.retryCurrentInvestigation,
   );
@@ -44,22 +58,67 @@ export function NavTabs() {
 
   const hasLabReport = Boolean(investigation?.spec_result?.lab_evidence);
 
+  const excludeAdapter = Boolean(
+    investigation?.id && ownedAdapterByInvestigationId[investigation.id],
+  );
+  const adjustedCostView = computeAdjustedCostResult(
+    investigation?.cost_result ?? null,
+    excludeAdapter,
+  );
+
+  const needsLocation = parsedUrl.supported && parsedUrl.requiresPincode;
+  const locationReady =
+    !needsLocation ||
+    isValidPincode(deliveryPincode) ||
+    (detectedLat !== null && detectedLng !== null);
+
+  const personalEstimateNote =
+    adjustedCostView?.isAdjusted && investigation?.listing
+      ? {
+          investigationId: investigation.id,
+          productTitle: investigation.listing.title,
+          excludedAmountLabel: formatInrCurrency(
+            adjustedCostView.excluded3YrInr,
+          ),
+        }
+      : null;
+
+  const footerMeta = adjustedCostView?.isAdjusted
+    ? 'Personal estimate'
+    : investigation?.status === 'completed'
+      ? investigation.reused
+        ? 'Saved report'
+        : 'Live report'
+      : isInProgress
+        ? 'Checking listing'
+        : backendState === 'offline'
+          ? 'Backend offline'
+          : parsedUrl.supported
+            ? 'Ready to check'
+            : 'Open a product page';
+
+  const showFooterCheck =
+    activeSection !== 'compare' &&
+    parsedUrl.supported &&
+    !investigation &&
+    !isInProgress;
+
   return (
     <Tabs
       value={activeSection}
       onValueChange={(value) => setActiveSection(value as NavSection)}
       className="flex flex-1 flex-col min-h-0"
     >
-      <TabsList>
+      <TabsList aria-label="Report sections">
         <TabsTrigger value="overview">Overview</TabsTrigger>
         <TabsTrigger value="specs">{isFoodMode ? 'Label' : 'Specs'}</TabsTrigger>
         {isFoodMode ? (
-          <TabsTrigger value="lab" className="gap-1">
+          <TabsTrigger value="lab" className="gap-1.5">
             Lab Report
             {hasLabReport && (
               <span
-                className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600"
-                title="Trustified report found"
+                aria-hidden="true"
+                className="inline-block h-1.5 w-1.5 rounded-full bg-[#9BC3DD]"
               />
             )}
           </TabsTrigger>
@@ -113,6 +172,7 @@ export function NavTabs() {
               {investigation?.listing ? (
                 <ListingOverviewPanel
                   investigation={investigation}
+                  adjustedCostView={adjustedCostView}
                   onOpenSpecs={() => setActiveSection('specs')}
                   onOpenCosts={() => setActiveSection('costs')}
                   onOpenLabReport={() => setActiveSection('lab')}
@@ -125,8 +185,8 @@ export function NavTabs() {
                     title="Product detected"
                     message={
                       isFoodMode
-                        ? `Ready to check this ${parsedUrl.marketplaceLabel} packaged-food listing against the manufacturer label and any available Trustified lab report. Click "Check Product" above.`
-                        : `Ready to inspect this ${parsedUrl.marketplaceLabel} listing and verify specifications against official manufacturer sources. Click "Investigate Product" above.`
+                        ? `Ready to verify this ${parsedUrl.marketplaceLabel} listing against the manufacturer label and any available Trustified lab report.`
+                        : `Ready to verify this ${parsedUrl.marketplaceLabel} listing against official manufacturer sources and estimate ownership costs.`
                     }
                   />
                 )
@@ -150,13 +210,13 @@ export function NavTabs() {
             <EmptyPanel
               title={
                 isFoodMode
-                  ? 'Packaged Food Label Check'
-                  : 'SpecPolice — Specification Verification'
+                  ? 'Manufacturer label check'
+                  : 'Specification verification'
               }
               message={
                 isFoodMode
-                  ? 'Click "Check Product" to verify nutrition and pack claims against the official manufacturer label.'
-                  : 'Run an investigation on a supported product listing to compare marketplace claims against official manufacturer specifications.'
+                  ? 'Check this product to compare listing nutrition and pack claims against the official manufacturer label.'
+                  : 'Check a supported product listing to compare marketplace claims against official manufacturer specifications.'
               }
             />
           )}
@@ -180,29 +240,70 @@ export function NavTabs() {
           <TabsContent value="costs" className="space-y-2.5">
             {isInProgress ? (
               <InvestigationProgressPanel investigation={investigation} />
-            ) : investigation?.cost_result ? (
+            ) : adjustedCostView && investigation ? (
               <CostsPanel
-                costResult={investigation.cost_result}
+                adjustedView={adjustedCostView}
                 isUpdating={isRecalculatingCosts}
                 onSelectPreset={(preset) => void selectUsagePreset(preset)}
+                onToggleOwnedAdapter={(owned) =>
+                  setOwnedAdapter(investigation.id, owned)
+                }
               />
             ) : (
               <EmptyPanel
-                title="AfterBuy — Ownership Cost Analysis"
-                message="Run an investigation on a supported product listing to calculate 1-year, 3-year, and 5-year ownership costs with usage presets."
+                title="Ownership cost estimate"
+                message={
+                  investigation?.status === 'completed'
+                    ? 'Estimate unavailable for this product listing.'
+                    : 'Check a supported product listing to calculate 1-year, 3-year, and 5-year ownership costs with usage presets.'
+                }
               />
             )}
           </TabsContent>
         )}
 
         <TabsContent value="compare">
-          <ComparePanel />
+          <ComparePanel
+            personalEstimateNote={personalEstimateNote}
+            onAdjustEstimate={() => setActiveSection('costs')}
+          />
         </TabsContent>
 
         <TabsContent value="sources">
           <SourcesPanel sources={investigation?.sources ?? []} />
         </TabsContent>
       </div>
+
+      {/* Compact Sticky Footer Action Bar */}
+      <footer className="flex items-center justify-between gap-3 border-t border-[#36393E] bg-[#18191A] px-4 py-3 shrink-0">
+        <small className="jv-mono text-[11px] text-[#BAC3CD] truncate">
+          {footerMeta}
+        </small>
+
+        {showFooterCheck ? (
+          <Button
+            size="default"
+            disabled={!locationReady || isInProgress}
+            onClick={() => void investigateCurrentProduct(false)}
+          >
+            Check product
+          </Button>
+        ) : activeSection === 'compare' ? (
+          <Button
+            size="default"
+            onClick={() => setActiveSection('overview')}
+          >
+            Back to overview
+          </Button>
+        ) : (
+          <Button
+            size="default"
+            onClick={() => setActiveSection('compare')}
+          >
+            Compare products
+          </Button>
+        )}
+      </footer>
     </Tabs>
   );
 }

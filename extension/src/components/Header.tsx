@@ -1,4 +1,4 @@
-import { RefreshCw, Settings, ShieldCheck } from 'lucide-react';
+import { RefreshCw, Settings } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/store/useAppStore';
@@ -18,43 +18,46 @@ export function Header() {
 
   const statusLabel =
     backendState === 'online'
-      ? 'API Online'
+      ? 'API online'
       : backendState === 'offline'
-        ? 'API Offline'
+        ? 'API offline'
         : 'Checking';
 
   return (
-    <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-3 py-2">
-      <div className="flex items-center gap-2">
-        <ShieldCheck className="h-4 w-4 text-zinc-900" />
-        <div className="leading-tight">
-          <h1 className="text-xs font-semibold tracking-tight text-zinc-900">
-            JU-VERSE
-          </h1>
-          <p className="text-[10px] text-zinc-500">SpecPolice &amp; AfterBuy</p>
-        </div>
+    <header className="flex items-center justify-between gap-3 border-b border-[#343638] bg-[#18191A] px-4 py-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span className="jv-logo-mark" aria-hidden="true" />
+        <span className="text-[15px] font-bold tracking-[-0.045em] text-[#F4F6F8]">
+          JU-VERSE
+        </span>
       </div>
 
-      <div className="flex items-center gap-1">
-        <Badge variant={badgeVariant}>{statusLabel}</Badge>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <Badge variant={badgeVariant} className="jv-mono text-[10px] tracking-[0.04em]">
+          {statusLabel}
+        </Badge>
         <Button
           variant="ghost"
           size="icon"
+          aria-label="Recheck backend status"
           title="Recheck backend status"
           onClick={() => void checkBackendStatus()}
           disabled={backendState === 'checking'}
         >
           <RefreshCw
+            aria-hidden="true"
             className={`h-3.5 w-3.5 ${backendState === 'checking' ? 'animate-spin' : ''}`}
           />
         </Button>
         <Button
           variant={settingsOpen ? 'outline' : 'ghost'}
           size="icon"
+          aria-label="Backend settings"
+          aria-expanded={settingsOpen}
           title="Backend settings"
           onClick={() => setSettingsOpen(!settingsOpen)}
         >
-          <Settings className="h-3.5 w-3.5" />
+          <Settings aria-hidden="true" className="h-3.5 w-3.5" />
         </Button>
       </div>
     </header>

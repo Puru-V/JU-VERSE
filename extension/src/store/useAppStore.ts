@@ -102,6 +102,7 @@ interface AppState {
   isSubmitting: boolean;
   isRecalculatingCosts: boolean;
   investigationError: string | null;
+  ownedAdapterByInvestigationId: Record<string, boolean>;
 
   recentInvestigations: RecentInvestigationItem[];
   selectedCompareIds: string[];
@@ -122,6 +123,7 @@ interface AppState {
     lat?: number | null;
     lng?: number | null;
   }) => Promise<void>;
+  setOwnedAdapter: (investigationId: string, owned: boolean) => void;
   checkBackendStatus: () => Promise<void>;
   investigateCurrentProduct: (forceRefresh?: boolean) => Promise<void>;
   retryCurrentInvestigation: () => Promise<void>;
@@ -218,6 +220,7 @@ export const useAppStore = create<AppState>((set, get) => {
     isSubmitting: false,
     isRecalculatingCosts: false,
     investigationError: null,
+    ownedAdapterByInvestigationId: {},
 
     recentInvestigations: [],
     selectedCompareIds: [],
@@ -319,6 +322,16 @@ export const useAppStore = create<AppState>((set, get) => {
       if (pincode && isValidPincode(pincode)) {
         await get().autoFillDeliveryPincode(pincode);
       }
+    },
+
+    setOwnedAdapter: (investigationId: string, owned: boolean) => {
+      if (!investigationId) return;
+      set((state) => ({
+        ownedAdapterByInvestigationId: {
+          ...state.ownedAdapterByInvestigationId,
+          [investigationId]: owned,
+        },
+      }));
     },
 
     checkBackendStatus: async () => {
