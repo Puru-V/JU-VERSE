@@ -391,17 +391,46 @@ export function ListingOverviewPanel({
   const specEntries = Object.entries(listing.specs).slice(0, 8);
 
   if (isFood) {
+    const comparisons = food?.comparisons ?? [];
+    const matchedNutrients = comparisons.filter(
+      (c) => c.status === 'Matches label',
+    ).length;
+    const mismatchNutrients = comparisons.filter(
+      (c) => c.status === 'Mismatch found',
+    ).length;
+
+    const foodClaimsHero = !food
+      ? "Couldn't verify"
+      : mismatchNutrients > 0
+        ? `${mismatchNutrients} mismatch${mismatchNutrients === 1 ? '' : 'es'}`
+        : matchedNutrients > 0
+          ? `${matchedNutrients} matched`
+          : food.verdict === 'Mismatch found'
+            ? 'Pack mismatch'
+            : "Couldn't verify";
+
+    const foodClaimsSubline = !food
+      ? 'Official label unavailable'
+      : mismatchNutrients > 0
+        ? `${matchedNutrients} matched · check label tab`
+        : food.pack_size
+          ? `Pack ${food.pack_size}${food.missing_fields.length > 0 ? ` · ${food.missing_fields.length} unavailable` : ''}`
+          : food.missing_fields.length > 0
+            ? `${food.missing_fields.length} field${food.missing_fields.length === 1 ? '' : 's'} unavailable`
+            : 'Checked against official label';
+
     return (
       <div className="space-y-2.5">
-        {/* 2×2 Bento Grid adapted for Packaged Food (Instamart / Blinkit) */}
+        {/* 2×2 Bento Grid for Packaged Food — Error Checking FIRST, Lab Report secondary (no Unit Value) */}
         <div className="jv-tiles">
+          {/* Tile 1: Product Image */}
           <ProductImageTile
             imageUrl={listing.image_url}
             title={listing.title}
             category="packaged_food"
           />
 
-          {/* Tile 2: Label Check */}
+          {/* Tile 2 (Primary): Error / Label Check FIRST */}
           <div className="jv-tile bg-[#26282B] flex flex-col justify-between">
             <div>
               <span className="jv-meta text-[#9BC3DD]">Label check</span>
@@ -425,8 +454,39 @@ export function ListingOverviewPanel({
             )}
           </div>
 
-          {/* Tile 3: Trustified Lab Report */}
-          <div className="jv-tile bg-[#29364B] flex flex-col justify-between">
+          {/* Tile 3: Claims Checked Summary (#29364B) */}
+          <div
+            onClick={onOpenSpecs}
+            className="jv-tile bg-[#29364B] flex flex-col justify-between cursor-pointer transition-colors hover:bg-[#30405A]"
+          >
+            <div>
+              <span className="jv-meta text-[#9BC3DD]">Claims checked</span>
+              <strong className="jv-hero-figure mt-2 block text-[#F4F6F8]">
+                {foodClaimsHero}
+              </strong>
+              <p className="mt-1.5 text-[12px] leading-snug text-[#BAC3CD]">
+                {foodClaimsSubline}
+              </p>
+            </div>
+            {onOpenSpecs && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSpecs();
+                }}
+                className="mt-2 self-start py-1 text-[13px] text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
+              >
+                Review claims
+              </button>
+            )}
+          </div>
+
+          {/* Tile 4 (Secondary): Independent Lab Report (#0D1726) */}
+          <div
+            onClick={onOpenLabReport}
+            className="jv-tile bg-[#0D1726] flex flex-col justify-between cursor-pointer transition-colors hover:bg-[#122036]"
+          >
             <div>
               <div className="flex items-center gap-1.5">
                 {lab && (
@@ -437,7 +497,7 @@ export function ListingOverviewPanel({
                     className="h-4 w-4 rounded shrink-0"
                   />
                 )}
-                <span className="jv-meta text-[#9BC3DD]">Lab report</span>
+                <span className="jv-meta">Lab report</span>
               </div>
               <strong className="jv-hero-figure mt-2 block text-[#F4F6F8]">
                 {lab
@@ -451,45 +511,20 @@ export function ListingOverviewPanel({
                   ? lab.batch_match_status === 'matched'
                     ? `Batch ${lab.tested_batch ?? ''} matched`
                     : 'Historical context · Batch unknown'
-                  : 'No linked Trustified test report'}
+                  : 'No linked Trustified report'}
               </p>
             </div>
             {onOpenLabReport && (
               <button
                 type="button"
-                onClick={onOpenLabReport}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenLabReport();
+                }}
                 className="mt-2 self-start py-1 text-[13px] text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
               >
                 {lab ? 'View lab report' : 'Lab report tab'}
               </button>
-            )}
-          </div>
-
-          {/* Tile 4: Unit Value (Replaces 3-Year Electricity TCO for Food) */}
-          <div className="jv-tile bg-[#0D1726] flex flex-col justify-between">
-            <div>
-              <span className="jv-meta">Unit value</span>
-              <strong className="jv-hero-figure mt-2 block tabular-nums text-[#F4F6F8]">
-                {food?.price_per_gram_protein_inr != null
-                  ? `₹${food.price_per_gram_protein_inr.toFixed(1)}/g`
-                  : food?.price_per_100_unit_label ?? 'Unavailable'}
-              </strong>
-              <p className="mt-1.5 text-[12px] leading-snug text-[#BAC3CD]">
-                {food?.price_per_gram_protein_inr != null
-                  ? food.price_per_100_unit_label
-                    ? `Protein value · ${food.price_per_100_unit_label}`
-                    : 'Cost per gram of protein'
-                  : listing.price_inr == null || listing.price_inr <= 0
-                    ? `Price unavailable${listing.pincode ? ` at ${listing.pincode}` : ''}`
-                    : food?.pack_size
-                      ? `Pack: ${food.pack_size}`
-                      : 'Pack size unavailable'}
-              </p>
-            </div>
-            {food?.pack_size && (
-              <span className="jv-meta mt-2 text-[10px]">
-                Pack {food.pack_size}
-              </span>
             )}
           </div>
         </div>
