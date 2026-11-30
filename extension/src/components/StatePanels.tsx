@@ -160,6 +160,43 @@ function ProductImageTile({
   );
 }
 
+function ExpandableText({
+  text,
+  maxLines = 2,
+  className = 'text-[12px] leading-snug text-[#BAC3CD]',
+}: {
+  text: string;
+  maxLines?: 2 | 3;
+  className?: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [text]);
+
+  const threshold = maxLines === 2 ? 95 : 140;
+  const isLong = text.trim().length > threshold;
+  const clampClass = maxLines === 2 ? 'line-clamp-2' : 'line-clamp-3';
+
+  return (
+    <div className="space-y-1">
+      <p className={`${className} ${!expanded && isLong ? clampClass : ''}`}>
+        {text}
+      </p>
+      {isLong && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="text-[11px] font-medium text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
+        >
+          {expanded ? 'Show less' : 'Read full'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function BuyerAlertBanner({
   alert,
   onInspectSpecs,
@@ -297,7 +334,11 @@ function CommunityNotesCard({ notes }: { notes: CommunityNotes }) {
         <Badge variant="warning">Community opinions · Unverified</Badge>
       </div>
 
-      <p className="leading-relaxed text-[#BAC3CD]">{notes.summary}</p>
+      <ExpandableText
+        text={notes.summary}
+        maxLines={3}
+        className="leading-relaxed text-[#BAC3CD]"
+      />
 
       {notes.positives.length > 0 && (
         <div className="space-y-1">
@@ -916,8 +957,31 @@ export function SpecPolicePanel({
   onOpenLabReport?: () => void;
   embedded?: boolean;
 }) {
+  const [showAllCaveats, setShowAllCaveats] = useState(false);
+  const [showAllClaims, setShowAllClaims] = useState(false);
+
+  useEffect(() => {
+    setShowAllCaveats(false);
+    setShowAllClaims(false);
+  }, [specResult.verified_at]);
+
   const meta = verdictMeta(specResult.verdict);
   const isFood = Boolean(specResult.food_check);
+
+  const visibleCaveats = showAllCaveats
+    ? specResult.hidden_limitations
+    : specResult.hidden_limitations.slice(0, 1);
+
+  const claimRank: Record<ClaimStatus, number> = {
+    Contradiction: 0,
+    Ambiguous: 1,
+    Matched: 2,
+    Unverified: 3,
+  };
+  const sortedClaims = [...specResult.claims].sort(
+    (a, b) => claimRank[a.status] - claimRank[b.status],
+  );
+  const visibleClaims = showAllClaims ? sortedClaims : sortedClaims.slice(0, 3);
 
   return (
     <div className="space-y-2.5 text-[13px]">
@@ -927,7 +991,7 @@ export function SpecPolicePanel({
 
       {/* Identity & Verdict Summary (Electronics/Appliances) */}
       {!isFood && (
-        <div className="jv-box space-y-3">
+        <div className="jv-box space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Badge variant={meta.variant}>{meta.label}</Badge>
             <div className="flex items-center gap-1.5">
@@ -938,9 +1002,11 @@ export function SpecPolicePanel({
             </div>
           </div>
 
-          <p className="text-[13px] leading-relaxed text-[#BAC3CD]">
-            {specResult.summary}
-          </p>
+          <ExpandableText
+            text={specResult.summary}
+            maxLines={3}
+            className="text-[13px] leading-relaxed text-[#BAC3CD]"
+          />
 
           <dl className="grid grid-cols-2 gap-2 border-t border-[#44474A] pt-2.5 text-[12px]">
             <div className="min-w-0">
@@ -995,39 +1061,45 @@ export function SpecPolicePanel({
             aria-hidden="true"
             className="h-4 w-4 shrink-0 text-[#FBBF24] mt-0.5"
           />
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <p className="font-semibold text-[#FDE08D]">Variant match warning</p>
-            <p className="leading-snug text-[#F4F6F8]/90">
-              {specResult.identity.variant_warning}
-            </p>
+            <ExpandableText
+              text={specResult.identity.variant_warning}
+              maxLines={2}
+              className="leading-snug text-[#F4F6F8]/90"
+            />
           </div>
         </div>
       )}
 
       {/* Hidden Limitations (Manufacturer Evidence — e.g. Box Contents) */}
       {specResult.hidden_limitations.length > 0 && (
-        <div className="jv-box space-y-2.5">
-          <div className="flex items-center gap-1.5">
-            <HelpCircle
-              aria-hidden="true"
-              className="h-3.5 w-3.5 text-[#9BC3DD]"
-            />
-            <span className="jv-meta text-[#9BC3DD]">
-              Manufacturer evidence · Caveats
-            </span>
+        <div className="jv-box space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <HelpCircle
+                aria-hidden="true"
+                className="h-3.5 w-3.5 text-[#9BC3DD]"
+              />
+              <span className="jv-meta text-[#9BC3DD]">
+                Manufacturer evidence · Caveats ({specResult.hidden_limitations.length})
+              </span>
+            </div>
           </div>
-          {specResult.hidden_limitations.map((lim, idx) => (
+          {visibleCaveats.map((lim, idx) => (
             <div
               key={`${lim.title}-${idx}`}
               className="rounded-[8px] border border-[#44474A] bg-[#18191A] p-3 space-y-1.5"
             >
-              <p className="font-medium text-[#F4F6F8] text-[14px]">
+              <p className="font-medium text-[#F4F6F8] text-[13px]">
                 {lim.title}
               </p>
-              <p className="text-[12px] leading-snug text-[#BAC3CD]">
-                {lim.explanation}
-              </p>
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+              <ExpandableText
+                text={lim.explanation}
+                maxLines={2}
+                className="text-[12px] leading-snug text-[#BAC3CD]"
+              />
+              <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
                 {lim.evidence_url ? (
                   <a
                     href={lim.evidence_url}
@@ -1049,6 +1121,17 @@ export function SpecPolicePanel({
               </div>
             </div>
           ))}
+          {specResult.hidden_limitations.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setShowAllCaveats((v) => !v)}
+              className="text-[12px] font-medium text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
+            >
+              {showAllCaveats
+                ? 'Show fewer caveats'
+                : `Show all ${specResult.hidden_limitations.length} caveats`}
+            </button>
+          )}
         </div>
       )}
 
@@ -1214,70 +1297,85 @@ export function SpecPolicePanel({
               listing.
             </p>
           ) : (
-            <div className="divide-y divide-[#44474A]">
-              {specResult.claims.map((claim, idx) => (
-                <div
-                  key={`${claim.attribute}-${idx}`}
-                  className="py-3 first:pt-1 last:pb-0 space-y-1.5"
+            <>
+              <div className="divide-y divide-[#44474A]">
+                {visibleClaims.map((claim, idx) => (
+                  <div
+                    key={`${claim.attribute}-${idx}`}
+                    className="py-2.5 first:pt-1 last:pb-0 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[#F4F6F8] text-[13px]">
+                        {claim.attribute}
+                      </span>
+                      <Badge variant={claimBadgeVariant(claim.status)}>
+                        {claim.status}
+                      </Badge>
+                    </div>
+
+                    <div className="grid grid-cols-[68px_1fr] gap-x-2 gap-y-0.5 text-[12px]">
+                      <span className="text-[#BAC3CD]">Listing:</span>
+                      <span className="text-[#F4F6F8] break-words">
+                        {claim.marketplace_value}
+                      </span>
+                      <span className="text-[#BAC3CD]">Official:</span>
+                      <span className="text-[#F4F6F8] break-words">
+                        {claim.official_value ?? "Couldn't verify"}
+                      </span>
+                    </div>
+
+                    <ExpandableText
+                      text={claim.explanation}
+                      maxLines={2}
+                      className="text-[12px] leading-snug text-[#BAC3CD]"
+                    />
+
+                    {claim.evidence_snippet && (
+                      <blockquote className="rounded-[6px] border-l-2 border-[#67A3D4] bg-[#18191A] px-2.5 py-1.5 text-[11px] text-[#BAC3CD] italic line-clamp-2 break-words">
+                        “{claim.evidence_snippet}”
+                      </blockquote>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                      {claim.evidence_url ? (
+                        <a
+                          href={claim.evidence_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF] truncate"
+                        >
+                          <ExternalLink
+                            aria-hidden="true"
+                            className="h-3 w-3 shrink-0"
+                          />
+                          Official evidence
+                        </a>
+                      ) : (
+                        <span className="text-[#BAC3CD]/80">
+                          No official source link
+                        </span>
+                      )}
+                      {formatShortTime(claim.retrieved_at) && (
+                        <span className="jv-mono text-[10px] text-[#BAC3CD] shrink-0">
+                          {formatShortTime(claim.retrieved_at)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {sortedClaims.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllClaims((v) => !v)}
+                  className="pt-1 text-[12px] font-medium text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF]"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-[#F4F6F8] text-[13px]">
-                      {claim.attribute}
-                    </span>
-                    <Badge variant={claimBadgeVariant(claim.status)}>
-                      {claim.status}
-                    </Badge>
-                  </div>
-
-                  <div className="grid grid-cols-[68px_1fr] gap-x-2 gap-y-0.5 text-[12px]">
-                    <span className="text-[#BAC3CD]">Listing:</span>
-                    <span className="text-[#F4F6F8] break-words">
-                      {claim.marketplace_value}
-                    </span>
-                    <span className="text-[#BAC3CD]">Official:</span>
-                    <span className="text-[#F4F6F8] break-words">
-                      {claim.official_value ?? "Couldn't verify"}
-                    </span>
-                  </div>
-
-                  <p className="text-[12px] leading-snug text-[#BAC3CD]">
-                    {claim.explanation}
-                  </p>
-
-                  {claim.evidence_snippet && (
-                    <blockquote className="rounded-[6px] border-l-2 border-[#67A3D4] bg-[#18191A] px-2.5 py-1.5 text-[11px] text-[#BAC3CD] italic break-words">
-                      “{claim.evidence_snippet}”
-                    </blockquote>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-                    {claim.evidence_url ? (
-                      <a
-                        href={claim.evidence_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[#9BC3DD] underline underline-offset-3 hover:text-[#C4DFEF] truncate"
-                      >
-                        <ExternalLink
-                          aria-hidden="true"
-                          className="h-3 w-3 shrink-0"
-                        />
-                        Official evidence
-                      </a>
-                    ) : (
-                      <span className="text-[#BAC3CD]/80">
-                        No official source link
-                      </span>
-                    )}
-                    {formatShortTime(claim.retrieved_at) && (
-                      <span className="jv-mono text-[10px] text-[#BAC3CD] shrink-0">
-                        {formatShortTime(claim.retrieved_at)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+                  {showAllClaims
+                    ? 'Show fewer spec checks'
+                    : `Show all ${sortedClaims.length} spec checks`}
+                </button>
+              )}
+            </>
           )}
         </div>
       )}

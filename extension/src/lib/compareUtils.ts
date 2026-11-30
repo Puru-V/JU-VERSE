@@ -88,8 +88,28 @@ export function getEligibleRecentItems(
   return { eligible: comparable, unavailable };
 }
 
+export type CompareDomainMode = 'food' | 'tech' | 'all';
+
+export function filterRecentByDomain(
+  recent: RecentInvestigationItem[],
+  mode: CompareDomainMode,
+): RecentInvestigationItem[] {
+  if (mode === 'food') {
+    return recent.filter(
+      (item) => (item.category ?? '').trim().toLowerCase() === 'packaged_food',
+    );
+  }
+  if (mode === 'tech') {
+    return recent.filter(
+      (item) => (item.category ?? '').trim().toLowerCase() !== 'packaged_food',
+    );
+  }
+  return recent;
+}
+
 export function pickInitialSameCategoryPair(
   recent: RecentInvestigationItem[],
+  preferredCategory?: string | null,
 ): string[] {
   const byCategory = new Map<string, RecentInvestigationItem[]>();
   for (const item of recent) {
@@ -97,7 +117,17 @@ export function pickInitialSameCategoryPair(
     const list = byCategory.get(item.category) ?? [];
     list.push(item);
     byCategory.set(item.category, list);
-    if (list.length === 2) {
+  }
+
+  if (preferredCategory) {
+    const preferred = byCategory.get(preferredCategory);
+    if (preferred && preferred.length >= 2) {
+      return [preferred[0].investigation_id, preferred[1].investigation_id];
+    }
+  }
+
+  for (const list of byCategory.values()) {
+    if (list.length >= 2) {
       return [list[0].investigation_id, list[1].investigation_id];
     }
   }

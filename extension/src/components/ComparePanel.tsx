@@ -13,10 +13,12 @@ import { EmptyPanel, ErrorPanel } from '@/components/StatePanels';
 import type { CompareRow, UsagePresetId } from '@/lib/apiClient';
 import {
   filterNonEmptyCompareRows,
+  filterRecentByDomain,
   formatCategoryPlural,
   formatCategorySingular,
   getEligibleRecentItems,
   getSelectedAnchorCategory,
+  type CompareDomainMode,
 } from '@/lib/compareUtils';
 import { formatInrCurrency, formatMarketplaceName } from '@/lib/formatters';
 import { useAppStore } from '@/store/useAppStore';
@@ -97,15 +99,21 @@ function CompareTable({
 }
 
 export function ComparePanel({
+  domainMode = 'all',
   personalEstimateNote = null,
   onAdjustEstimate,
 }: {
+  domainMode?: CompareDomainMode;
   personalEstimateNote?: PersonalEstimateNote | null;
   onAdjustEstimate?: () => void;
 }) {
   const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
 
-  const recentInvestigations = useAppStore((s) => s.recentInvestigations);
+  const rawRecentInvestigations = useAppStore((s) => s.recentInvestigations);
+  const recentInvestigations = filterRecentByDomain(
+    rawRecentInvestigations,
+    domainMode,
+  );
   const selectedCompareIds = useAppStore((s) => s.selectedCompareIds);
   const comparePreset = useAppStore((s) => s.comparePreset);
   const compareResult = useAppStore((s) => s.compareResult);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CompareRow, RecentInvestigationItem } from '@/lib/apiClient';
 import {
   filterNonEmptyCompareRows,
+  filterRecentByDomain,
   formatCategoryPlural,
   getEligibleRecentItems,
   getSelectedAnchorCategory,
@@ -141,5 +142,46 @@ describe('compareUtils category filtering & missing-row cleanup', () => {
       },
     ];
     expect(filterNonEmptyCompareRows(rows).map((r) => r.metric)).toEqual(['CPU']);
+  });
+
+  it('strictly separates tech and packaged_food items in Compare and prefers active category', () => {
+    const food1: RecentInvestigationItem = {
+      ...SAMPLE_RECENT[0],
+      investigation_id: 'food-1',
+      marketplace: 'instamart',
+      title: 'Amul High Protein Blueberry Shake',
+      brand: 'Amul',
+      category: 'packaged_food',
+    };
+    const food2: RecentInvestigationItem = {
+      ...SAMPLE_RECENT[0],
+      investigation_id: 'food-2',
+      marketplace: 'instamart',
+      title: 'FruBon High Protein Paneer',
+      brand: 'FruBon',
+      category: 'packaged_food',
+    };
+    const prt2: RecentInvestigationItem = {
+      ...SAMPLE_RECENT[1],
+      investigation_id: 'prt-2',
+      title: 'Canon PIXMA E477 Printer',
+      brand: 'Canon',
+      category: 'printers',
+    };
+    const mixed = [food1, food2, SAMPLE_RECENT[0], SAMPLE_RECENT[1], SAMPLE_RECENT[2], prt2];
+
+    const techOnly = filterRecentByDomain(mixed, 'tech');
+    expect(techOnly.some((i) => i.category === 'packaged_food')).toBe(false);
+    expect(pickInitialSameCategoryPair(techOnly, 'printers')).toEqual([
+      'prt-1',
+      'prt-2',
+    ]);
+
+    const foodOnly = filterRecentByDomain(mixed, 'food');
+    expect(foodOnly.every((i) => i.category === 'packaged_food')).toBe(true);
+    expect(pickInitialSameCategoryPair(foodOnly, 'packaged_food')).toEqual([
+      'food-1',
+      'food-2',
+    ]);
   });
 });

@@ -22,9 +22,11 @@ import {
   setDeliveryPincode as persistDeliveryPincode,
 } from '@/lib/storage';
 import {
+  filterRecentByDomain,
   getSelectedAnchorCategory,
   isItemCategoryAvailable,
   pickInitialSameCategoryPair,
+  type CompareDomainMode,
 } from '@/lib/compareUtils';
 import {
   isValidPincode,
@@ -78,6 +80,25 @@ function invalidateCompareRequests() {
 
 function sameSelection(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((id, idx) => id === b[idx]);
+}
+
+function getDomainModeForContext(
+  parsedUrl: UrlParseResult,
+  investigation: InvestigationResponse | null,
+): CompareDomainMode {
+  if (
+    (parsedUrl.supported &&
+      (parsedUrl.marketplace === 'instamart' ||
+        parsedUrl.marketplace === 'blinkit')) ||
+    investigation?.spec_result?.identity?.category === 'packaged_food' ||
+    Boolean(investigation?.spec_result?.food_check)
+  ) {
+    return 'food';
+  }
+  if (parsedUrl.supported) {
+    return 'tech';
+  }
+  return 'all';
 }
 
 interface AppState {
@@ -254,6 +275,16 @@ export const useAppStore = create<AppState>((set, get) => {
         (!isQuickCommerce && currentSection === 'lab')
           ? 'overview'
           : currentSection;
+      const prevDomain = getDomainModeForContext(
+        get().parsedUrl,
+        get().investigation,
+      );
+      const nextDomain = getDomainModeForContext(parsedUrl, null);
+      const domainChanged =
+        prevDomain !== 'all' && nextDomain !== 'all' && prevDomain !== nextDomain;
+      if (domainChanged) {
+        invalidateCompareRequests();
+      }
       set({
         activeTabUrl: url,
         activeTabTitle: title,
@@ -265,6 +296,14 @@ export const useAppStore = create<AppState>((set, get) => {
         isSubmitting: false,
         isRecalculatingCosts: false,
         investigationError: null,
+        ...(domainChanged
+          ? {
+              selectedCompareIds: [],
+              compareResult: null,
+              isLoadingCompare: false,
+              compareError: null,
+            }
+          : {}),
       });
     },
 
@@ -556,14 +595,19 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     loadRecentInvestigations: async () => {
-      const { backendUrl } = get();
+      const { backendUrl, parsedUrl, investigation } = get();
+      const domainMode = getDomainModeForContext(parsedUrl, investigation);
+      const activeCategory =
+        investigation?.spec_result?.identity?.category ?? null;
       set({ compareError: null });
       try {
-        const recent = await fetchRecentInvestigations(backendUrl);
+        const rawRecent = await fetchRecentInvestigations(backendUrl);
+        const recent = filterRecentByDomain(rawRecent, domainMode);
         const byId = new Map(recent.map((r) => [r.investigation_id, r]));
         const currentSelected = get().selectedCompareIds;
 
-        // Keep only existing comparable items that match the first selected item's category
+        // Keep only existing comparable items within the active domain (tech vs food)
+        // that match the first selected item's category
         let nextSelected = currentSelected.filter((id) => {
           const item = byId.get(id);
           return item !== undefined && isItemCategoryAvailable(item);
@@ -577,9 +621,9 @@ export const useAppStore = create<AppState>((set, get) => {
           }
         }
 
-        // Pre-select up to 2 recent products from the SAME category if nothing selected yet
+        // Pre-select up to 2 recent products from the SAME category (preferring current product's category)
         if (nextSelected.length === 0) {
-          nextSelected = pickInitialSameCategoryPair(recent);
+          nextSelected = pickInitialSameCategoryPair(recent, activeCategory);
         }
 
         const selectionChanged = !sameSelection(currentSelected, nextSelected);

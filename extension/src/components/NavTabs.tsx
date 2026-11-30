@@ -242,6 +242,7 @@ export function NavTabs() {
 
         <TabsContent value="compare">
           <ComparePanel
+            domainMode={isFoodMode ? 'food' : parsedUrl.supported ? 'tech' : 'all'}
             personalEstimateNote={personalEstimateNote}
             onAdjustEstimate={() => setActiveSection('costs')}
           />
