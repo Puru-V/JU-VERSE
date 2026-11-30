@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseProductUrl } from '@/lib/urlParser';
+import { isValidPincode, parseProductUrl } from '@/lib/urlParser';
 
 describe('parseProductUrl', () => {
   it('accepts valid Amazon India product URLs', () => {
@@ -34,6 +34,49 @@ describe('parseProductUrl', () => {
     }
   });
 
+  it('accepts valid Instamart and Blinkit individual product URLs and requires PIN code', () => {
+    const im = parseProductUrl(
+      'https://www.swiggy.com/instamart/item/9XJCBD88DO?storeId=1401&sku_id=STORE_SKU_999',
+    );
+    expect(im.supported).toBe(true);
+    if (im.supported) {
+      expect(im.marketplace).toBe('instamart');
+      expect(im.productId).toBe('9XJCBD88DO');
+      expect(im.canonicalUrl).toBe('https://www.swiggy.com/instamart/item/9XJCBD88DO');
+      expect(im.requiresPincode).toBe(true);
+    }
+
+    const imSlug = parseProductUrl(
+      'https://instamart.in/p/amul-high-protein-blueberry-shake-20g-protein-FRD68HUW2P',
+    );
+    expect(imSlug.supported).toBe(true);
+    if (imSlug.supported) {
+      expect(imSlug.marketplace).toBe('instamart');
+      expect(imSlug.productId).toBe('FRD68HUW2P');
+      expect(imSlug.canonicalUrl).toBe('https://www.swiggy.com/instamart/item/FRD68HUW2P');
+      expect(imSlug.requiresPincode).toBe(true);
+    }
+
+    const blk = parseProductUrl(
+      'https://blinkit.com/prn/amul-protein-blueberry-shake-20-g-protein/prid/724913?ref=search',
+    );
+    expect(blk.supported).toBe(true);
+    if (blk.supported) {
+      expect(blk.marketplace).toBe('blinkit');
+      expect(blk.productId).toBe('724913');
+      expect(blk.canonicalUrl).toBe(
+        'https://blinkit.com/prn/amul-protein-blueberry-shake-20-g-protein/prid/724913',
+      );
+      expect(blk.requiresPincode).toBe(true);
+    }
+
+    expect(isValidPincode('560001')).toBe(true);
+    expect(isValidPincode('110001')).toBe(true);
+    expect(isValidPincode('012345')).toBe(false);
+    expect(isValidPincode('56001')).toBe(false);
+    expect(isValidPincode('')).toBe(false);
+  });
+
   it('rejects homepages, search pages, category pages, and unsupported domains', () => {
     const rejected = [
       '',
@@ -46,6 +89,12 @@ describe('parseProductUrl', () => {
       'https://www.flipkart.com/',
       'https://www.flipkart.com/search?q=iphone',
       'https://www.flipkart.com/mobiles/pr?sid=tyy,4io',
+      'https://www.swiggy.com/instamart',
+      'https://www.swiggy.com/instamart/search?query=amul',
+      'https://www.swiggy.com/restaurants/burger-king',
+      'https://blinkit.com/',
+      'https://blinkit.com/s/?q=amul',
+      'https://blinkit.com/cn/dairy-bread-eggs/cid/14',
     ];
 
     for (const url of rejected) {

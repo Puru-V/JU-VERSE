@@ -18,7 +18,7 @@ export default defineConfig({
   manifest: {
     name: 'JU-VERSE',
     description:
-      'Product specification verification and ownership-cost analysis for Amazon India and Flipkart.',
+      'Product specification verification, packaged-food label checking, and ownership-cost analysis for Amazon India, Flipkart, Instamart, and Blinkit.',
     version: '0.1.0',
     icons: {
       16: 'icon/16.png',

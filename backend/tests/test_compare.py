@@ -624,3 +624,179 @@ async def test_compare_two_printers_prioritizes_ink_type_cost_per_page_and_duple
         assert body["lowest_3yr_tco_id"] == "prt-epson"
 
     await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_compare_packaged_food_compares_protein_pack_and_lab_without_tco_or_running_costs() -> None:
+    from app.db.repository import InvestigationRecord
+    from app.schemas.specpolice import FoodCheckResult, LabEvidence, NutrientComparison
+
+    get_settings.cache_clear()
+    app = create_app()
+    store = InMemoryInvestigationStore()
+
+    amul = InvestigationRecord(
+        id="food-amul",
+        marketplace="instamart",
+        listing_id="FRD68HUW2P@pin:313001",
+        canonical_url="https://www.swiggy.com/instamart/item/FRD68HUW2P",
+        status="completed",
+        progress_pct=100,
+        listing_snapshot={
+            "title": "Amul High Protein Blueberry Shake (20g Protein)",
+            "brand": "Amul",
+            "price_inr": 50.0,
+            "marketplace": "instamart",
+            "specs": {"Brand": "Amul", "Flavour": "Blueberry", "Pack Size": "200 mL"},
+        },
+        spec_result=SpecPoliceResult(
+            identity=ProductIdentity(
+                brand="Amul",
+                model="High Protein Blueberry Shake",
+                category="packaged_food",
+            ),
+            verdict="verified",
+            summary="Matches label.",
+            food_check=FoodCheckResult(
+                verdict="Matches label",
+                summary="Protein matches official label.",
+                product_name="Amul High Protein Blueberry Shake (20g Protein)",
+                brand="Amul",
+                flavour="Blueberry",
+                pack_size="200 mL",
+                official_pack_size="200 mL",
+                pack_size_match="matched",
+                nutrition_source="product_api",
+                comparisons=[
+                    NutrientComparison(
+                        nutrient="Protein",
+                        listing_value="20 g",
+                        official_value="20 g",
+                        status="Matches label",
+                        explanation="Matched",
+                    ),
+                    NutrientComparison(
+                        nutrient="Energy",
+                        listing_value="138 kcal",
+                        official_value="138 kcal",
+                        status="Matches label",
+                        explanation="Matched",
+                    ),
+                ],
+                price_per_100_unit_inr=25.0,
+                price_per_100_unit_label="₹25 / 100 mL",
+                price_per_gram_protein_inr=2.5,
+            ),
+            lab_evidence=LabEvidence(
+                source_name="Trustified",
+                source_url="https://trustified.in/pass-fail/protein-blueberry-shake?report_id=470",
+                product_name="Amul Protein Blueberry Shake",
+                brand="Amul",
+                verdict="pass",
+                lab_name="Eurofins",
+                report_date="24 Nov 2026",
+                tested_batch="GAF2391",
+                batch_match_status="historical_context",
+                context_note="Historical context",
+            ),
+            verified_at="2026-11-30T12:00:00Z",
+        ).model_dump(mode="json"),
+        cost_result=None,
+    )
+    epigamia = InvestigationRecord(
+        id="food-epigamia",
+        marketplace="instamart",
+        listing_id="EPIGAMIA30@pin:313001",
+        canonical_url="https://www.swiggy.com/instamart/item/EPIGAMIA30",
+        status="completed",
+        progress_pct=100,
+        listing_snapshot={
+            "title": "Epigamia Turbo 30g Protein Milkshake Alphonso Mango",
+            "brand": "Epigamia",
+            "price_inr": None,
+            "marketplace": "instamart",
+            "specs": {"Brand": "Epigamia", "Flavour": "Mango", "Pack Size": "250 mL"},
+        },
+        spec_result=SpecPoliceResult(
+            identity=ProductIdentity(
+                brand="Epigamia",
+                model="Turbo 30g Protein Milkshake",
+                category="packaged_food",
+            ),
+            verdict="partial",
+            summary="Unable to verify.",
+            food_check=FoodCheckResult(
+                verdict="Unable to verify",
+                summary="Official label unavailable.",
+                product_name="Epigamia Turbo 30g Protein Milkshake Alphonso Mango",
+                brand="Epigamia",
+                flavour="Mango",
+                pack_size="250 mL",
+                pack_size_match="unknown",
+                nutrition_source="product_api",
+                comparisons=[
+                    NutrientComparison(
+                        nutrient="Protein",
+                        listing_value="30 g",
+                        official_value=None,
+                        status="Unable to verify",
+                        explanation="Official unavailable",
+                    )
+                ],
+            ),
+            verified_at="2026-11-30T12:00:00Z",
+        ).model_dump(mode="json"),
+        cost_result=None,
+    )
+
+    store._records[amul.id] = amul
+    store._records[epigamia.id] = epigamia
+    service = InvestigationService(
+        store=store,
+        scrapingdog_client=ScrapingdogClient(
+            api_key="mock-key",
+            transport=httpx.MockTransport(lambda _: httpx.Response(404)),
+            max_retries=1,
+        ),
+        afterbuy_service=AfterBuyService(),
+    )
+    app.state.investigation_service = service
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        recent_resp = await api.get("/api/v1/investigations/recent")
+        assert recent_resp.status_code == 200
+        recent_by_id = {item["investigation_id"]: item for item in recent_resp.json()}
+        assert recent_by_id["food-amul"]["year_3_tco_inr"] is None
+        assert recent_by_id["food-epigamia"]["cost_basis_note"] == "Price unavailable"
+        assert "running costs" not in (recent_by_id["food-epigamia"]["cost_basis_note"] or "").lower()
+
+        resp = await api.post(
+            "/api/v1/investigations/compare",
+            json={"investigation_ids": ["food-amul", "food-epigamia"], "preset": "moderate"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["category"] == "packaged_food"
+        assert body["lowest_3yr_tco_id"] is None
+
+        key_metrics = [r["metric"] for r in body["key_spec_rows"]]
+        assert "Protein" in key_metrics
+        assert "Pack Size" in key_metrics
+        assert "Cost / g Protein" in key_metrics
+        assert "Lab Report" in key_metrics
+
+        protein_row = next(r for r in body["key_spec_rows"] if r["metric"] == "Protein")
+        assert protein_row["winner_id"] == "food-epigamia"
+        assert protein_row["values"]["food-amul"] == "20 g"
+        assert protein_row["values"]["food-epigamia"] == "30 g"
+
+        # No TCO or electricity rows anywhere for packaged food
+        all_metrics = [r["metric"] for r in body["detail_rows"] + body["rows"]]
+        assert "5-Year TCO" not in all_metrics
+        assert "3-Year TCO" not in all_metrics
+        assert "Effective / Month (3Y)" not in all_metrics
+        assert "running costs" not in body["takeaway"].lower()
+        assert "tco" not in body["takeaway"].lower()
+        assert "trustified" in body["takeaway"].lower()
+
+    await service.aclose()

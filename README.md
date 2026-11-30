@@ -1,21 +1,34 @@
 # JU-VERSE
 
-AI-powered Chrome extension for product specification verification (**SpecPolice**), ownership-cost analysis (**AfterBuy**), and intelligent product comparison using Scrapingdog.
+AI-powered Chrome extension (Manifest V3 Side Panel) combining **SpecPolice** (verifying marketplace specifications against official manufacturer sources), **AfterBuy** (India-calibrated 1/3/5-year ownership cost modeling with usage presets), and **Compare** (same-category side-by-side decision view) on Amazon India (`amazon.in`) and Flipkart (`flipkart.com`).
 
-## Monorepo Structure
+## Architecture & Monorepo Structure
+
+Modular monolith: one Chrome extension, one FastAPI backend, one Supabase PostgreSQL database, and one shared investigation engine.
 
 ```text
 JU-VERSE/
-├── extension/   # WXT + React + TypeScript + Tailwind + shadcn/ui (Manifest V3 Side Panel)
+├── extension/   # WXT + React + TypeScript + Tailwind + shadcn/ui + Zustand + Recharts
 ├── backend/     # Python 3.12 + FastAPI + SQLAlchemy 2.0 async + Psycopg 3 + Alembic + HTTPX
-├── docs/        # Architecture and local runbook documentation
-├── AGENTS.md    # Engineering rules and approved stack
+├── docs/        # Architecture and foundation notes
+├── AGENTS.md    # Engineering rules and approved tech stack
 └── .gitignore
 ```
 
-## Quick Start (Local Development)
+## Prerequisites
 
-### 1. Backend (`localhost:8000`)
+- **Python 3.12**
+- **Node.js 20+ & npm**
+- **Google Chrome**
+- A **Supabase PostgreSQL** database (or local PostgreSQL) for persistent investigation reuse & manufacturer caching
+- A **Scrapingdog API key** (local developer key; never committed or exposed in `extension/`)
+- Optional: a **Gemini API key** (`gemini-3.1-flash-lite`) for fast grounded SpecPolice verification
+
+---
+
+## Fresh Clone Setup
+
+### 1. Backend Setup (`backend/`)
 
 ```bash
 cd backend
@@ -23,23 +36,48 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Optional: add DATABASE_URL and SCRAPINGDOG_API_KEY to backend/.env
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Verify:
-- `GET http://127.0.0.1:8000/health`
-- `GET http://127.0.0.1:8000/api/v1/status`
-- `POST http://127.0.0.1:8000/api/v1/products/validate`
+Edit local untracked `backend/.env` (never commit secrets):
 
-Run backend tests:
+| Variable | Required? | Default / Example | Purpose |
+| :--- | :--- | :--- | :--- |
+| `SCRAPINGDOG_API_KEY` | **Required** for live investigations | *(your key)* | Live marketplace scraping & official manufacturer discovery |
+| `DATABASE_URL` | **Required** for persistence & Supabase reuse | `postgresql+psycopg://postgres.<ref>:<pass>@...pooler.supabase.com:5432/postgres?sslmode=require` | Supabase PostgreSQL connection string (`postgresql+psycopg://` scheme; falls back to in-memory store if omitted) |
+| `GEMINI_API_KEY` | **Recommended** (optional) | *(your key)* | Preferred grounded LLM reviewer for SpecPolice (`gemini-3.1-flash-lite`); falls back to deterministic verification when unset |
+| `DB_DISABLE_PREPARED_STATEMENTS` | Optional | `true` | Keep `true` when using Supabase Transaction Pooler (port `6543`) |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Optional | `5` / `5` | Small async connection pool sizing |
+| `SPECPOLICE_ENABLE_LLM` | Optional | `true` | Set `false` to force deterministic-only SpecPolice verification |
+| `GEMINI_MODEL` | Optional | `gemini-3.1-flash-lite` | Gemini model ID used by the LLM adapter |
+| `INVESTIGATION_TTL_HOURS` | Optional | `24` | Freshness window for reusing saved product investigations |
+| `MANUFACTURER_CACHE_TTL_HOURS` | Optional | `168` | Freshness window (7 days) for cached official manufacturer specs |
+| `INVESTIGATION_TIMEOUT_SECONDS` | Optional | `90` | Timeout before an in-progress investigation is marked failed |
+| `HOST` / `PORT` | Optional | `127.0.0.1` / `8000` | Local FastAPI bind address |
+
+> **Tip:** If your Supabase password has special characters, URL-encode it and do not include literal square brackets `[` `]`.
+
+### 2. Run Supabase Database Migration
+
+From `backend/` with `.venv` active and `DATABASE_URL` set in `backend/.env`:
+
+```bash
+alembic upgrade head
+```
+
+This creates the core `investigations` and `cache_entries` tables (`0001_phase2_investigation_core`).
+
+### 3. Start the FastAPI Backend
+
 ```bash
 cd backend
-source .venv/bin/activate
-pytest
+.venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-### 2. Chrome Extension (Developer Mode)
+Verify locally:
+- `GET http://127.0.0.1:8000/health` → `{"status": "ok", ...}`
+- `GET http://127.0.0.1:8000/api/v1/status` → confirms `database.status: "connected"` and `scrapingdog.configured: true`
+
+### 4. Build & Load the Chrome Extension (`extension/`)
 
 ```bash
 cd extension
@@ -48,13 +86,42 @@ cp .env.example .env
 npm run build
 ```
 
-Load in Chrome:
-1. Open `chrome://extensions`
-2. Enable **Developer mode**
-3. Click **Load unpacked** and select `extension/.output/chrome-mv3`
-4. Open an Amazon India (`amazon.in`) or Flipkart (`flipkart.com`) product page and click the JU-VERSE toolbar icon to open the side panel.
+**Load unpacked in Chrome (first time):**
+1. Open `chrome://extensions` in Chrome.
+2. Enable **Developer mode** (top right).
+3. Click **Load unpacked** and select `extension/.output/chrome-mv3`.
+4. Pin **JU-VERSE** to the Chrome toolbar and click its icon to open the side panel (`API Online` should appear in the header).
 
-Run extension tests & typechecks:
+**Reload after code changes:**
+1. Re-run `npm run build` in `extension/`.
+2. Open `chrome://extensions` and click the **Reload (↻)** icon on the **JU-VERSE** card.
+3. Reopen or refresh the side panel.
+
+---
+
+## Short Demo Walkthrough
+
+1. **Investigate a product:** Open any supported Amazon India (`amazon.in/dp/...`) or Flipkart (`flipkart.com/.../p/...`) product page (e.g., a smartphone, laptop, or ink-tank printer) and click **Investigate Product** in the JU-VERSE side panel.
+   - Re-investigating the same product within 24 hours reuses the saved database result instantly with zero Scrapingdog credits.
+2. **Review SpecPolice (`Specs` tab):** Inspect claim-by-claim verification (`Matched`, `Contradiction`, `Ambiguous`, `Unverified`) backed by official manufacturer links, internal listing contradictions, and hidden limitations (e.g., missing power adapter or manual duplex).
+3. **Explore AfterBuy (`Costs` tab):** Switch between **Light**, **Moderate**, and **Heavy** usage presets to recalculate 1-, 3-, and 5-year Indian ownership costs instantly (0 extra API calls) with transparent assumptions.
+4. **Compare products (`Compare` tab):**
+   - Investigate 2–3 products in the **same category** (e.g., two laptops or two printers).
+   - Select the first product — Compare locks to that category (e.g., `Comparing laptops.`) and filters the list to eligible matches. Click **Clear** to switch categories.
+   - Review the **Takeaway**, upfront vs. estimated 3-year ownership cost cards, and category-prioritized **Key specs** (CPU/RAM/Storage for laptops; Ink Type/Cost per Page/Duplex for printers).
+   - Expand **More details** to view 5-year totals, monthly estimates, verification counts, the full spec table, and source links.
+
+---
+
+## Running Tests & Checks
+
+**Backend (`backend/`):**
+```bash
+cd backend
+.venv/bin/pytest -v
+```
+
+**Extension (`extension/`):**
 ```bash
 cd extension
 npm test
@@ -62,4 +129,4 @@ npm run typecheck
 npm run build
 ```
 
-See [docs/foundation.md](docs/foundation.md) for API contracts, environment variables, and Phase 0/1 verification notes.
+See [docs/foundation.md](docs/foundation.md) for API contracts and early foundation notes.

@@ -30,6 +30,7 @@ COMPARABLE_CATEGORIES: frozenset[str] = frozenset(
         "washing_machines",
         "water_purifiers",
         "audio_wearables",
+        "packaged_food",
     }
 )
 
@@ -43,6 +44,7 @@ CATEGORY_DISPLAY_NAMES: dict[str, str] = {
     "washing_machines": "washing machines",
     "water_purifiers": "water purifiers",
     "audio_wearables": "audio & wearables",
+    "packaged_food": "packaged food",
 }
 
 NOISY_SPEC_KEY_PREFIXES: tuple[str, ...] = (
@@ -131,7 +133,12 @@ def _fmt_inr(value: float | None) -> str:
 def _short_label(title: str, marketplace: str) -> str:
     words = title.replace("(", " ").replace(")", " ").split()
     snippet = " ".join(words[:4]).strip()
-    tag = "AMZ" if marketplace == "amazon_in" else "FK"
+    tag = {
+        "amazon_in": "AMZ",
+        "flipkart": "FK",
+        "instamart": "IM",
+        "blinkit": "BLK",
+    }.get(marketplace, marketplace.upper())
     return f"{snippet} ({tag})" if snippet else tag
 
 
@@ -399,7 +406,11 @@ def record_to_recent_item(
     spec = record.spec_result or {}
     cost = record.cost_result
 
-    if cost is None and listing:
+    category = _resolve_record_category(record)
+    category_available = is_comparable_category(category)
+    is_food = category == "packaged_food"
+
+    if cost is None and listing and not is_food:
         engine = afterbuy or AfterBuyService()
         cost = engine.estimate(
             listing_snapshot=listing,
@@ -407,14 +418,14 @@ def record_to_recent_item(
             preset="moderate",
         ).model_dump(mode="json")
 
-    category = _resolve_record_category(record)
-    category_available = is_comparable_category(category)
     raw_price = listing.get("price_inr")
     price_val = (
         float(raw_price)
         if isinstance(raw_price, (int, float)) and raw_price > 0
         else None
     )
+
+    unpriced_note = "Price unavailable" if is_food else UNPRICED_LABEL
 
     return RecentInvestigationItem(
         investigation_id=record.id,
@@ -426,11 +437,11 @@ def record_to_recent_item(
         category=category,
         category_available=category_available,
         price_available=price_val is not None,
-        cost_basis_note=None if price_val is not None else UNPRICED_LABEL,
+        cost_basis_note=None if price_val is not None else unpriced_note,
         upfront_price_inr=price_val,
         year_3_tco_inr=(
             cost.get("year_3_total_inr")
-            if price_val is not None and isinstance(cost, dict)
+            if not is_food and price_val is not None and isinstance(cost, dict)
             else None
         ),
         spec_verdict=spec.get("verdict") if isinstance(spec, dict) else None,
@@ -541,6 +552,15 @@ class CompareService:
             if label_counts[item.short_label] > 1:
                 suffix = item.listing_id[-4:].upper()
                 item.short_label = f"{item.short_label[:-1]} · {suffix})"
+
+        # Packaged food uses nutrition/value comparison instead of 3-year ownership TCO
+        if shared_category == "packaged_food":
+            return self._compare_packaged_food(
+                items=items,
+                spec_maps=spec_maps,
+                spec_result_maps=spec_result_maps,
+                preset=preset,
+            )
 
         # Eligible priced items ONLY for total ownership cost rankings & savings claims
         priced_items = [i for i in items if i.price_available and i.upfront_price_inr is not None]
@@ -690,6 +710,252 @@ class CompareService:
             lowest_upfront_id=lowest_upfront.investigation_id if lowest_upfront else None,
             lowest_3yr_tco_id=lowest_3yr.investigation_id if lowest_3yr else None,
             most_verified_id=most_verified.investigation_id if most_verified else None,
+            takeaway=takeaway,
+        )
+
+    def _compare_packaged_food(
+        self,
+        *,
+        items: list[CompareItemSummary],
+        spec_maps: dict[str, dict[str, str]],
+        spec_result_maps: dict[str, dict[str, Any]],
+        preset: UsagePresetId,
+    ) -> CompareResponse:
+        """
+        Food-native comparison for packaged_food: compares nutrition (protein, calories,
+        carbs, fat, added sugars), pack size, unit price, cost/g protein, allergens, and
+        Trustified lab report status — with ZERO 3-year electricity/TCO calculations.
+        """
+        for item in items:
+            item.cost_basis_note = None if item.price_available else "Price unavailable"
+            item.year_1_tco_inr = item.upfront_price_inr or 0.0
+            item.year_3_tco_inr = item.upfront_price_inr or 0.0
+            item.year_5_tco_inr = item.upfront_price_inr or 0.0
+            item.ongoing_3yr_inr = 0.0
+            item.monthly_effective_3yr_inr = 0.0
+
+        def _food_check(inv_id: str) -> dict[str, Any]:
+            sp = spec_result_maps.get(inv_id) or {}
+            fc = sp.get("food_check")
+            return fc if isinstance(fc, dict) else {}
+
+        def _lab_ev(inv_id: str) -> dict[str, Any] | None:
+            sp = spec_result_maps.get(inv_id) or {}
+            ev = sp.get("lab_evidence")
+            return ev if isinstance(ev, dict) else None
+
+        def _extract_nutrient(item: CompareItemSummary, nutrient: str) -> tuple[str, float | None]:
+            fc = _food_check(item.investigation_id)
+            for comp in fc.get("comparisons") or []:
+                if not isinstance(comp, dict):
+                    continue
+                if str(comp.get("nutrient") or "").lower() == nutrient.lower():
+                    val = comp.get("listing_value") or comp.get("official_value")
+                    if isinstance(val, str) and val.strip():
+                        m = re.search(r"(\d+(?:\.\d+)?)", val)
+                        return val.strip(), (float(m.group(1)) if m else None)
+            if nutrient == "Protein":
+                for claim in fc.get("nutrition_claims") or []:
+                    m = re.search(r"(\d+(?:\.\d+)?)\s*g\s+protein", str(claim), re.IGNORECASE)
+                    if m:
+                        return f"{m.group(1)} g", float(m.group(1))
+                m_title = re.search(r"(\d+(?:\.\d+)?)\s*g\s+protein", item.title, re.IGNORECASE)
+                if m_title:
+                    return f"{m_title.group(1)} g", float(m_title.group(1))
+            return "—", None
+
+        protein_vals: dict[str, str] = {}
+        protein_nums: dict[str, float] = {}
+        pack_vals: dict[str, str] = {}
+        unit_price_vals: dict[str, str] = {}
+        unit_price_nums: dict[str, float] = {}
+        cost_per_g_vals: dict[str, str] = {}
+        cost_per_g_nums: dict[str, float] = {}
+        energy_vals: dict[str, str] = {}
+        carbs_vals: dict[str, str] = {}
+        fat_vals: dict[str, str] = {}
+        added_sugar_vals: dict[str, str] = {}
+        allergen_vals: dict[str, str] = {}
+        lab_vals: dict[str, str] = {}
+
+        for item in items:
+            iid = item.investigation_id
+            fc = _food_check(iid)
+            lab = _lab_ev(iid)
+
+            p_str, p_num = _extract_nutrient(item, "Protein")
+            protein_vals[iid] = p_str
+            if p_num is not None:
+                protein_nums[iid] = p_num
+
+            pack_raw = fc.get("pack_size") or fc.get("official_pack_size")
+            pack_vals[iid] = str(pack_raw) if pack_raw else "—"
+
+            u_lbl = fc.get("price_per_100_unit_label")
+            u_num = fc.get("price_per_100_unit_inr")
+            unit_price_vals[iid] = str(u_lbl) if u_lbl else "—"
+            if isinstance(u_num, (int, float)) and u_num > 0:
+                unit_price_nums[iid] = float(u_num)
+
+            cpg = fc.get("price_per_gram_protein_inr")
+            if isinstance(cpg, (int, float)) and cpg > 0:
+                cost_per_g_vals[iid] = f"₹{cpg:.2f} / g"
+                cost_per_g_nums[iid] = float(cpg)
+            else:
+                cost_per_g_vals[iid] = "—"
+
+            energy_vals[iid], _ = _extract_nutrient(item, "Energy")
+            carbs_vals[iid], _ = _extract_nutrient(item, "Carbohydrates")
+            fat_vals[iid], _ = _extract_nutrient(item, "Total Fat")
+            added_sugar_vals[iid], _ = _extract_nutrient(item, "Added Sugars")
+
+            allergens = fc.get("allergen_claims")
+            allergen_vals[iid] = (
+                ", ".join(str(a) for a in allergens)
+                if isinstance(allergens, list) and allergens
+                else "—"
+            )
+
+            if lab is not None:
+                v = str(lab.get("verdict") or "unknown").upper()
+                lab_vals[iid] = f"Trustified {v} (Historical)"
+            else:
+                lab_vals[iid] = "—"
+
+        # Sole highest protein winner (if >= 2 numeric values and strictly highest)
+        highest_protein_id: str | None = None
+        if len(protein_nums) >= 2:
+            max_p = max(protein_nums.values())
+            top = [iid for iid, val in protein_nums.items() if val == max_p]
+            if len(top) == 1:
+                highest_protein_id = top[0]
+
+        lowest_unit_price_id: str | None = None
+        if len(unit_price_nums) >= 2:
+            min_u = min(unit_price_nums.values())
+            top = [iid for iid, val in unit_price_nums.items() if val == min_u]
+            if len(top) == 1:
+                lowest_unit_price_id = top[0]
+
+        lowest_cpg_id: str | None = None
+        if len(cost_per_g_nums) >= 2:
+            min_c = min(cost_per_g_nums.values())
+            top = [iid for iid, val in cost_per_g_nums.items() if val == min_c]
+            if len(top) == 1:
+                lowest_cpg_id = top[0]
+
+        priced_items = [i for i in items if i.price_available and i.upfront_price_inr is not None]
+        lowest_upfront = _unique_min_winner(priced_items, lambda i: i.upfront_price_inr or 0.0)
+
+        key_spec_rows = _filter_non_empty_rows(
+            [
+                CompareRow(metric="Protein", values=protein_vals, winner_id=highest_protein_id),
+                CompareRow(metric="Pack Size", values=pack_vals),
+                CompareRow(metric="Unit Price", values=unit_price_vals, winner_id=lowest_unit_price_id),
+                CompareRow(metric="Cost / g Protein", values=cost_per_g_vals, winner_id=lowest_cpg_id),
+                CompareRow(metric="Calories", values=energy_vals),
+                CompareRow(metric="Carbohydrates", values=carbs_vals),
+                CompareRow(metric="Total Fat", values=fat_vals),
+                CompareRow(metric="Added Sugars", values=added_sugar_vals),
+                CompareRow(metric="Allergens", values=allergen_vals),
+                CompareRow(metric="Lab Report", values=lab_vals),
+            ]
+        )
+
+        detail_rows = _filter_non_empty_rows(
+            [
+                CompareRow(
+                    metric="Label Check",
+                    values={
+                        i.investigation_id: str(_food_check(i.investigation_id).get("verdict") or "Unable to verify")
+                        for i in items
+                    },
+                ),
+                CompareRow(
+                    metric="Flavour",
+                    values={
+                        i.investigation_id: str(_food_check(i.investigation_id).get("flavour") or "—")
+                        for i in items
+                    },
+                ),
+                CompareRow(
+                    metric="Barcode",
+                    values={
+                        i.investigation_id: str(_food_check(i.investigation_id).get("barcode") or "—")
+                        for i in items
+                    },
+                ),
+                CompareRow(
+                    metric="Trustified Batch",
+                    values={
+                        i.investigation_id: str((_lab_ev(i.investigation_id) or {}).get("tested_batch") or "—")
+                        for i in items
+                    },
+                ),
+                CompareRow(
+                    metric="Trustified Lab",
+                    values={
+                        i.investigation_id: str((_lab_ev(i.investigation_id) or {}).get("lab_name") or "—")
+                        for i in items
+                    },
+                ),
+            ]
+        )
+
+        full_spec_rows = self._build_full_spec_rows(items=items, spec_maps=spec_maps)
+
+        # Build crisp food-native takeaway (NEVER TCO / running costs)
+        by_id = {i.investigation_id: i for i in items}
+        lab_note = ""
+        lab_holders = [i.short_label for i in items if _lab_ev(i.investigation_id) is not None]
+        if lab_holders and len(lab_holders) < len(items):
+            lab_note = f" {', '.join(lab_holders)} has an independent Trustified report (historical context)."
+
+        if lowest_cpg_id is not None:
+            winner = by_id[lowest_cpg_id]
+            takeaway = (
+                f"{winner.short_label} offers the best protein value "
+                f"({cost_per_g_vals[lowest_cpg_id]} protein · {protein_vals[lowest_cpg_id]}).{lab_note}"
+            )
+        elif highest_protein_id is not None:
+            winner = by_id[highest_protein_id]
+            others = [
+                f"{protein_vals[iid]}" for iid in protein_nums if iid != highest_protein_id
+            ]
+            takeaway = (
+                f"{winner.short_label} lists more protein per pack "
+                f"({protein_vals[highest_protein_id]} vs {', '.join(others)}).{lab_note}"
+            )
+        elif len(protein_nums) >= 2:
+            takeaway = (
+                f"Both products list equal protein ({next(iter(protein_vals.values()))}) "
+                f"— compare unit price, pack size, and allergens below.{lab_note}"
+            )
+        else:
+            takeaway = f"Compare pack size, nutrition claims, and label status below.{lab_note}".strip()
+
+        price_row = CompareRow(
+            metric="Price",
+            values={
+                i.investigation_id: (
+                    _fmt_inr(i.upfront_price_inr) if i.price_available else "Price unavailable"
+                )
+                for i in items
+            },
+            winner_id=lowest_upfront.investigation_id if lowest_upfront else None,
+        )
+
+        return CompareResponse(
+            preset=preset,
+            category="packaged_food",
+            items=items,
+            rows=_filter_non_empty_rows([price_row] + key_spec_rows + detail_rows),
+            key_spec_rows=key_spec_rows,
+            detail_rows=detail_rows,
+            full_spec_rows=full_spec_rows,
+            lowest_upfront_id=lowest_upfront.investigation_id if lowest_upfront else None,
+            lowest_3yr_tco_id=None,
+            most_verified_id=None,
             takeaway=takeaway,
         )
 

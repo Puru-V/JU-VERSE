@@ -30,6 +30,21 @@ function formatInr(amount: number | null): string {
   }).format(amount);
 }
 
+function formatMarketplace(mp: string): string {
+  switch (mp) {
+    case 'amazon_in':
+      return 'Amazon IN';
+    case 'flipkart':
+      return 'Flipkart';
+    case 'instamart':
+      return 'Instamart';
+    case 'blinkit':
+      return 'Blinkit';
+    default:
+      return mp;
+  }
+}
+
 const PRESETS: { id: UsagePresetId; label: string }[] = [
   { id: 'light', label: 'Light' },
   { id: 'moderate', label: 'Moderate' },
@@ -111,6 +126,7 @@ export function ComparePanel() {
   const loadRecentInvestigations = useAppStore((s) => s.loadRecentInvestigations);
   const toggleCompareId = useAppStore((s) => s.toggleCompareId);
   const clearCompareSelection = useAppStore((s) => s.clearCompareSelection);
+  const setComparePreset = useAppStore((s) => s.setComparePreset);
   const runComparison = useAppStore((s) => s.runComparison);
 
   const anchorCategory = getSelectedAnchorCategory(
@@ -141,11 +157,20 @@ export function ComparePanel() {
     false;
 
   const hasSoleCostWinner = Boolean(compareResult?.lowest_3yr_tco_id);
+  const isFoodCompare =
+    compareResult?.category === 'packaged_food' ||
+    anchorCategory === 'packaged_food';
   const compareCategoryLabel = compareResult?.category
     ? formatCategoryPlural(compareResult.category)
     : anchorCategory
       ? formatCategoryPlural(anchorCategory)
       : null;
+
+  const proteinRow = keySpecRows.find((r) => r.metric === 'Protein');
+  const packSizeRow = keySpecRows.find((r) => r.metric === 'Pack Size');
+  const costPerGramRow = keySpecRows.find(
+    (r) => r.metric === 'Cost / g Protein',
+  );
 
   return (
     <div className="space-y-2.5 text-xs">
@@ -246,11 +271,7 @@ export function ComparePanel() {
                         {item.title}
                       </p>
                       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-zinc-500">
-                        <span>
-                          {item.marketplace === 'amazon_in'
-                            ? 'Amazon IN'
-                            : 'Flipkart'}
-                        </span>
+                        <span>{formatMarketplace(item.marketplace)}</span>
                         {!anchorCategory && (
                           <>
                             <span>•</span>
@@ -263,7 +284,9 @@ export function ComparePanel() {
                         <span>
                           {item.upfront_price_inr !== null
                             ? formatInr(item.upfront_price_inr)
-                            : 'Price unavailable · Running costs only'}
+                            : item.category === 'packaged_food'
+                              ? 'Price unavailable'
+                              : 'Price unavailable · Running costs only'}
                         </span>
                       </div>
                     </div>
@@ -282,11 +305,7 @@ export function ComparePanel() {
                       {item.title}
                     </p>
                     <div className="flex items-center gap-1.5 text-[10px] text-zinc-500">
-                      <span>
-                        {item.marketplace === 'amazon_in'
-                          ? 'Amazon IN'
-                          : 'Flipkart'}
-                      </span>
+                      <span>{formatMarketplace(item.marketplace)}</span>
                       <span>•</span>
                       <span className="rounded bg-zinc-200/80 px-1 py-0.2 text-[9px] font-medium text-zinc-700">
                         Category unavailable
@@ -306,29 +325,34 @@ export function ComparePanel() {
             )}
 
             <div className="flex items-center justify-between gap-2 pt-0.5">
-              <div className="flex gap-1" role="group" aria-label="Usage preset">
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    disabled={isLoadingCompare}
-                    onClick={() => {
-                      if (selectedCompareIds.length >= 2) {
-                        void runComparison(p.id);
-                      } else {
-                        useAppStore.setState({ comparePreset: p.id });
-                      }
-                    }}
-                    className={`rounded border px-2 py-1 text-[10px] font-medium cursor-pointer ${
-                      comparePreset === p.id
-                        ? 'border-zinc-900 bg-zinc-900 text-white'
-                        : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
+              {!isFoodCompare ? (
+                <div className="flex gap-1" role="group" aria-label="Usage preset">
+                  {PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        if (selectedCompareIds.length >= 2) {
+                          void runComparison(p.id);
+                        } else {
+                          setComparePreset(p.id);
+                        }
+                      }}
+                      className={`rounded border px-2 py-1 text-[10px] font-medium cursor-pointer ${
+                        comparePreset === p.id
+                          ? 'border-zinc-900 bg-zinc-900 text-white'
+                          : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="text-[10px] text-zinc-500">
+                  Compares nutrition, pack size &amp; lab reports
+                </span>
+              )}
 
               <Button
                 size="sm"
@@ -355,7 +379,7 @@ export function ComparePanel() {
           {/* One-line Takeaway */}
           <div
             className={`rounded-md border p-2.5 space-y-1 ${
-              hasSoleCostWinner
+              !isFoodCompare && hasSoleCostWinner
                 ? 'border-emerald-200 bg-emerald-50'
                 : 'border-zinc-200 bg-zinc-50'
             }`}
@@ -363,25 +387,35 @@ export function ComparePanel() {
             <div className="flex items-center justify-between gap-2">
               <span
                 className={`text-[11px] font-semibold ${
-                  hasSoleCostWinner ? 'text-emerald-950' : 'text-zinc-900'
+                  !isFoodCompare && hasSoleCostWinner
+                    ? 'text-emerald-950'
+                    : 'text-zinc-900'
                 }`}
               >
                 Takeaway
               </span>
-              <Badge variant={hasSoleCostWinner ? 'success' : 'secondary'}>
-                {PRESET_LABEL[compareResult.preset]} usage
+              <Badge
+                variant={
+                  !isFoodCompare && hasSoleCostWinner ? 'success' : 'secondary'
+                }
+              >
+                {isFoodCompare
+                  ? 'Nutrition & value'
+                  : `${PRESET_LABEL[compareResult.preset]} usage`}
               </Badge>
             </div>
             <p
               className={`text-[11px] leading-snug ${
-                hasSoleCostWinner ? 'text-emerald-900' : 'text-zinc-700'
+                !isFoodCompare && hasSoleCostWinner
+                  ? 'text-emerald-900'
+                  : 'text-zinc-700'
               }`}
             >
               {compareResult.takeaway}
             </p>
           </div>
 
-          {unpricedItems.length > 0 && (
+          {!isFoodCompare && unpricedItems.length > 0 && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-950">
               <strong>Price unavailable · Running costs only:</strong>{' '}
               {unpricedItems.map((i) => i.short_label).join(', ')} excluded from
@@ -397,12 +431,20 @@ export function ComparePanel() {
           >
             {compareResult.items.map((item) => {
               const isBest3Yr =
+                !isFoodCompare &&
                 compareResult.lowest_3yr_tco_id === item.investigation_id;
+              const isBestProtein =
+                isFoodCompare &&
+                proteinRow?.winner_id === item.investigation_id;
+              const isBestProteinValue =
+                isFoodCompare &&
+                costPerGramRow?.winner_id === item.investigation_id;
+              const cardHighlighted = isBest3Yr || isBestProteinValue;
               return (
                 <div
                   key={item.investigation_id}
                   className={`min-w-0 rounded-md border p-2.5 space-y-2 ${
-                    isBest3Yr
+                    cardHighlighted
                       ? 'border-emerald-300 bg-emerald-50/40'
                       : 'border-zinc-200 bg-white'
                   }`}
@@ -410,15 +452,22 @@ export function ComparePanel() {
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[10px] font-medium text-zinc-500">
-                        {item.marketplace === 'amazon_in'
-                          ? 'Amazon IN'
-                          : 'Flipkart'}
+                        {formatMarketplace(item.marketplace)}
                       </span>
                       {isBest3Yr && (
                         <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-900">
                           Lowest 3Y
                         </span>
                       )}
+                      {isBestProteinValue ? (
+                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-900">
+                          Best ₹/g
+                        </span>
+                      ) : isBestProtein ? (
+                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-900">
+                          Higher protein
+                        </span>
+                      ) : null}
                     </div>
                     <p
                       title={item.title}
@@ -428,46 +477,77 @@ export function ComparePanel() {
                     </p>
                   </div>
 
-                  <div className="space-y-1 border-t border-zinc-100 pt-1.5">
-                    <div className="flex items-baseline justify-between gap-1">
-                      <span className="text-[10px] text-zinc-500">Upfront</span>
-                      <span className="text-right text-[11px] font-medium text-zinc-900">
-                        {item.price_available
-                          ? formatInr(item.upfront_price_inr)
-                          : 'Unavailable'}
-                      </span>
+                  {isFoodCompare ? (
+                    <div className="space-y-1 border-t border-zinc-100 pt-1.5">
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-[10px] text-zinc-500">Price</span>
+                        <span className="text-right text-[11px] font-medium text-zinc-900">
+                          {item.price_available
+                            ? formatInr(item.upfront_price_inr)
+                            : 'Unavailable'}
+                        </span>
+                      </div>
+                      {proteinRow && (
+                        <div className="flex items-baseline justify-between gap-1">
+                          <span className="text-[10px] text-zinc-500">
+                            Protein
+                          </span>
+                          <span className="text-right text-[11px] font-bold text-zinc-900">
+                            {proteinRow.values[item.investigation_id] ?? '—'}
+                          </span>
+                        </div>
+                      )}
+                      {packSizeRow && (
+                        <div className="flex items-baseline justify-between gap-1">
+                          <span className="text-[10px] text-zinc-500">Pack</span>
+                          <span className="text-right text-[11px] text-zinc-700">
+                            {packSizeRow.values[item.investigation_id] ?? '—'}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-baseline justify-between gap-1">
-                      <span className="text-[10px] text-zinc-500">
-                        Est. 3-yr
-                      </span>
-                      <span
-                        className={`text-right text-[12px] font-bold ${
-                          isBest3Yr ? 'text-emerald-800' : 'text-zinc-900'
-                        }`}
-                      >
-                        {item.price_available
-                          ? formatInr(item.year_3_tco_inr)
-                          : `${formatInr(item.ongoing_3yr_inr)} running`}
-                      </span>
+                  ) : (
+                    <div className="space-y-1 border-t border-zinc-100 pt-1.5">
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-[10px] text-zinc-500">Upfront</span>
+                        <span className="text-right text-[11px] font-medium text-zinc-900">
+                          {item.price_available
+                            ? formatInr(item.upfront_price_inr)
+                            : 'Unavailable'}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-[10px] text-zinc-500">
+                          Est. 3-yr
+                        </span>
+                        <span
+                          className={`text-right text-[12px] font-bold ${
+                            isBest3Yr ? 'text-emerald-800' : 'text-zinc-900'
+                          }`}
+                        >
+                          {item.price_available
+                            ? formatInr(item.year_3_tco_inr)
+                            : `${formatInr(item.ongoing_3yr_inr)} running`}
+                        </span>
+                      </div>
+                      {!item.price_available && (
+                        <p className="text-[10px] text-amber-800">
+                          Price unavailable · Running costs only
+                        </p>
+                      )}
                     </div>
-                    {!item.price_available && (
-                      <p className="text-[10px] text-amber-800">
-                        Price unavailable · Running costs only
-                      </p>
-                    )}
-                  </div>
+                  )}
                 </div>
               );
             })}
           </div>
 
-          {/* Key Specs (Category-Prioritized) */}
+          {/* Key Specs / Nutrition & Pack Comparison */}
           {keySpecRows.length > 0 && (
             <div className="rounded-md border border-zinc-200 bg-white overflow-hidden">
               <div className="flex items-center justify-between border-b border-zinc-100 px-2.5 py-1.5">
                 <span className="text-[11px] font-semibold text-zinc-900">
-                  Key specs
+                  {isFoodCompare ? 'Nutrition & Pack Comparison' : 'Key specs'}
                 </span>
                 {compareCategoryLabel && (
                   <span className="text-[10px] capitalize text-zinc-500">
@@ -478,7 +558,7 @@ export function ComparePanel() {
               <CompareTable
                 rows={keySpecRows}
                 items={compareResult.items}
-                metricHeader="Spec"
+                metricHeader={isFoodCompare ? 'Metric' : 'Spec'}
               />
             </div>
           )}
@@ -496,7 +576,9 @@ export function ComparePanel() {
                   More details
                 </span>
                 <span className="block truncate text-[10px] text-zinc-500">
-                  5-year totals, monthly estimates, full specs &amp; sources
+                  {isFoodCompare
+                    ? 'Label check, lab batch details & sources'
+                    : '5-year totals, monthly estimates, full specs & sources'}
                 </span>
               </div>
               {moreDetailsOpen ? (
@@ -511,7 +593,9 @@ export function ComparePanel() {
                 {detailRows.length > 0 && (
                   <div>
                     <div className="bg-zinc-50/70 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
-                      5-Year, Monthly &amp; Verification
+                      {isFoodCompare
+                        ? 'Label & Lab Details'
+                        : '5-Year, Monthly & Verification'}
                     </div>
                     <CompareTable
                       rows={detailRows}
@@ -524,12 +608,12 @@ export function ComparePanel() {
                 {fullSpecRows.length > 0 && (
                   <div>
                     <div className="bg-zinc-50/70 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
-                      Full Spec Table
+                      {isFoodCompare ? 'All Product Details' : 'Full Spec Table'}
                     </div>
                     <CompareTable
                       rows={fullSpecRows}
                       items={compareResult.items}
-                      metricHeader="Spec"
+                      metricHeader={isFoodCompare ? 'Attribute' : 'Spec'}
                     />
                   </div>
                 )}

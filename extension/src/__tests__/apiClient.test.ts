@@ -236,4 +236,35 @@ describe('apiClient', () => {
     );
     expect(comp.takeaway).toBe('ok');
   });
+
+  it('sends lat/lng location when pincode is omitted for quick-commerce listings', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'inv-geo', status: 'queued' }), {
+        status: 200,
+      }),
+    );
+
+    await createInvestigation(
+      'http://localhost:8000',
+      'https://instamart.in/p/amul-high-protein-blueberry-shake-20g-protein-FRD68HUW2P',
+      false,
+      mockFetch,
+      null,
+      24.598284,
+      73.724249,
+    );
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      'http://localhost:8000/api/v1/investigations',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          url: 'https://instamart.in/p/amul-high-protein-blueberry-shake-20g-protein-FRD68HUW2P',
+          force_refresh: false,
+          lat: 24.598284,
+          lng: 73.724249,
+        }),
+      }),
+    );
+  });
 });

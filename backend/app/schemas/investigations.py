@@ -22,6 +22,9 @@ InvestigationStatus = Literal[
 class CreateInvestigationRequest(BaseModel):
     url: str = Field(..., min_length=1, max_length=2048)
     force_refresh: bool = Field(default=False)
+    pincode: str | None = Field(default=None, max_length=16)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
 
 
 class ListingSnapshot(BaseModel):
@@ -34,6 +37,7 @@ class ListingSnapshot(BaseModel):
     price_inr: float | None = None
     currency: str = "INR"
     image_url: str | None = None
+    pincode: str | None = None
     specs: dict[str, str] = Field(default_factory=dict)
     highlights: list[str] = Field(default_factory=list)
     fetched_at: str

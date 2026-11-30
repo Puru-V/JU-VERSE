@@ -17,16 +17,28 @@ import {
 import {
   DEFAULT_BACKEND_URL,
   getBackendUrl,
+  getDeliveryPincode,
   setBackendUrl as persistBackendUrl,
+  setDeliveryPincode as persistDeliveryPincode,
 } from '@/lib/storage';
 import {
   getSelectedAnchorCategory,
   isItemCategoryAvailable,
   pickInitialSameCategoryPair,
 } from '@/lib/compareUtils';
-import { parseProductUrl, type UrlParseResult } from '@/lib/urlParser';
+import {
+  isValidPincode,
+  parseProductUrl,
+  type UrlParseResult,
+} from '@/lib/urlParser';
 
-export type NavSection = 'overview' | 'specs' | 'costs' | 'compare' | 'sources';
+export type NavSection =
+  | 'overview'
+  | 'specs'
+  | 'costs'
+  | 'lab'
+  | 'compare'
+  | 'sources';
 
 const POLL_INTERVAL_MS = 1000;
 const MAX_POLL_ATTEMPTS = 90;
@@ -42,6 +54,9 @@ function isActiveStatus(status: InvestigationResponse['status']): boolean {
 
 let pollTimerId: ReturnType<typeof setTimeout> | null = null;
 let pollToken = 0;
+let investigationRequestToken = 0;
+let costRequestToken = 0;
+let compareRequestToken = 0;
 
 function stopPolling() {
   pollToken += 1;
@@ -51,8 +66,26 @@ function stopPolling() {
   }
 }
 
+function invalidateInvestigationRequests() {
+  stopPolling();
+  investigationRequestToken += 1;
+  costRequestToken += 1;
+}
+
+function invalidateCompareRequests() {
+  compareRequestToken += 1;
+}
+
+function sameSelection(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id, idx) => id === b[idx]);
+}
+
 interface AppState {
   backendUrl: string;
+  deliveryPincode: string;
+  pincodeAutoDetected: boolean;
+  detectedLat: number | null;
+  detectedLng: number | null;
   settingsOpen: boolean;
 
   activeTabUrl: string;
@@ -82,6 +115,13 @@ interface AppState {
   setActiveSection: (section: NavSection) => void;
   setSettingsOpen: (open: boolean) => void;
   updateBackendUrl: (url: string) => Promise<void>;
+  updateDeliveryPincode: (pincode: string) => Promise<void>;
+  autoFillDeliveryPincode: (pincode: string) => Promise<void>;
+  setDetectedLocation: (loc: {
+    pincode?: string | null;
+    lat?: number | null;
+    lng?: number | null;
+  }) => Promise<void>;
   checkBackendStatus: () => Promise<void>;
   investigateCurrentProduct: (forceRefresh?: boolean) => Promise<void>;
   retryCurrentInvestigation: () => Promise<void>;
@@ -89,16 +129,27 @@ interface AppState {
   loadRecentInvestigations: () => Promise<void>;
   toggleCompareId: (investigationId: string) => void;
   clearCompareSelection: () => void;
+  setComparePreset: (preset: UsagePresetId) => void;
   runComparison: (presetOverride?: UsagePresetId) => Promise<void>;
 }
 
 export const useAppStore = create<AppState>((set, get) => {
-  const startPolling = (investigationId: string, attempt = 0) => {
+  const startPolling = (
+    investigationId: string,
+    expectedActiveUrl: string,
+    expectedInvToken: number,
+    attempt = 0,
+  ) => {
     stopPolling();
     const token = pollToken;
 
+    const isStalePoll = () =>
+      token !== pollToken ||
+      expectedInvToken !== investigationRequestToken ||
+      get().activeTabUrl !== expectedActiveUrl;
+
     const tick = async (currentAttempt: number) => {
-      if (token !== pollToken) return;
+      if (isStalePoll()) return;
       if (currentAttempt >= MAX_POLL_ATTEMPTS) {
         set({
           investigationError:
@@ -109,7 +160,12 @@ export const useAppStore = create<AppState>((set, get) => {
 
       try {
         const latest = await getInvestigation(get().backendUrl, investigationId);
-        if (token !== pollToken) return;
+        if (isStalePoll()) return;
+
+        const resolvedPin = latest.listing?.pincode ?? '';
+        if (resolvedPin && isValidPincode(resolvedPin) && !get().deliveryPincode) {
+          void get().autoFillDeliveryPincode(resolvedPin);
+        }
 
         set({
           investigation: latest,
@@ -126,7 +182,7 @@ export const useAppStore = create<AppState>((set, get) => {
           }, POLL_INTERVAL_MS);
         }
       } catch (err) {
-        if (token !== pollToken) return;
+        if (isStalePoll()) return;
         const message =
           err instanceof ApiClientError
             ? err.message
@@ -142,6 +198,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
   return {
     backendUrl: DEFAULT_BACKEND_URL,
+    deliveryPincode: '',
+    pincodeAutoDetected: false,
+    detectedLat: null,
+    detectedLng: null,
     settingsOpen: false,
 
     activeTabUrl: '',
@@ -167,8 +227,11 @@ export const useAppStore = create<AppState>((set, get) => {
     compareError: null,
 
     init: async () => {
-      const savedUrl = await getBackendUrl();
-      set({ backendUrl: savedUrl });
+      const [savedUrl, savedPincode] = await Promise.all([
+        getBackendUrl(),
+        getDeliveryPincode(),
+      ]);
+      set({ backendUrl: savedUrl, deliveryPincode: savedPincode });
       await get().checkBackendStatus();
     },
 
@@ -179,13 +242,25 @@ export const useAppStore = create<AppState>((set, get) => {
         set({ activeTabTitle: title, parsedUrl });
         return;
       }
-      stopPolling();
+      invalidateInvestigationRequests();
+      const currentSection = get().activeSection;
+      const isQuickCommerce =
+        parsedUrl.supported && parsedUrl.requiresPincode;
+      const nextSection: NavSection =
+        (isQuickCommerce && currentSection === 'costs') ||
+        (!isQuickCommerce && currentSection === 'lab')
+          ? 'overview'
+          : currentSection;
       set({
         activeTabUrl: url,
         activeTabTitle: title,
         parsedUrl,
+        activeSection: nextSection,
+        detectedLat: null,
+        detectedLng: null,
         investigation: null,
         isSubmitting: false,
+        isRecalculatingCosts: false,
         investigationError: null,
       });
     },
@@ -202,6 +277,48 @@ export const useAppStore = create<AppState>((set, get) => {
       const normalized = await persistBackendUrl(url);
       set({ backendUrl: normalized, settingsOpen: false });
       await get().checkBackendStatus();
+    },
+
+    updateDeliveryPincode: async (pincode: string) => {
+      const cleaned = await persistDeliveryPincode(pincode);
+      set({
+        deliveryPincode: cleaned,
+        pincodeAutoDetected: false,
+        investigationError: null,
+      });
+    },
+
+    autoFillDeliveryPincode: async (pincode: string) => {
+      const { deliveryPincode, pincodeAutoDetected } = get();
+      if (deliveryPincode && !pincodeAutoDetected) {
+        return;
+      }
+      const cleaned = await persistDeliveryPincode(pincode);
+      if (cleaned) {
+        set({
+          deliveryPincode: cleaned,
+          pincodeAutoDetected: true,
+          investigationError: null,
+        });
+      }
+    },
+
+    setDetectedLocation: async ({ pincode, lat, lng }) => {
+      const hasGeo =
+        typeof lat === 'number' &&
+        typeof lng === 'number' &&
+        Number.isFinite(lat) &&
+        Number.isFinite(lng);
+      if (hasGeo) {
+        set({
+          detectedLat: lat,
+          detectedLng: lng,
+          investigationError: null,
+        });
+      }
+      if (pincode && isValidPincode(pincode)) {
+        await get().autoFillDeliveryPincode(pincode);
+      }
     },
 
     checkBackendStatus: async () => {
@@ -228,9 +345,27 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     investigateCurrentProduct: async (forceRefresh = false) => {
-      const { parsedUrl, backendUrl, isSubmitting, investigation } = get();
+      const {
+        parsedUrl,
+        backendUrl,
+        deliveryPincode,
+        detectedLat,
+        detectedLng,
+        isSubmitting,
+        investigation,
+        activeTabUrl,
+      } = get();
       if (!parsedUrl.supported) {
         set({ investigationError: parsedUrl.message });
+        return;
+      }
+      const hasValidPin = isValidPincode(deliveryPincode);
+      const hasDetectedGeo = detectedLat !== null && detectedLng !== null;
+      if (parsedUrl.requiresPincode && !hasValidPin && !hasDetectedGeo) {
+        set({
+          investigationError:
+            'No delivery location detected from this page. Enter a 6-digit Indian PIN code (e.g., 560001).',
+        });
         return;
       }
       if (isSubmitting) return;
@@ -238,15 +373,37 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
 
-      stopPolling();
-      set({ isSubmitting: true, investigationError: null });
+      invalidateInvestigationRequests();
+      const reqToken = investigationRequestToken;
+      const reqActiveUrl = activeTabUrl;
+      set({
+        isSubmitting: true,
+        isRecalculatingCosts: false,
+        investigationError: null,
+      });
 
       try {
         const result = await createInvestigation(
           backendUrl,
           parsedUrl.originalUrl,
           forceRefresh,
+          fetch,
+          parsedUrl.requiresPincode && hasValidPin
+            ? deliveryPincode.trim()
+            : null,
+          parsedUrl.requiresPincode && !hasValidPin ? detectedLat : null,
+          parsedUrl.requiresPincode && !hasValidPin ? detectedLng : null,
         );
+        if (
+          reqToken !== investigationRequestToken ||
+          get().activeTabUrl !== reqActiveUrl
+        ) {
+          return;
+        }
+        const resolvedPin = result.listing?.pincode ?? '';
+        if (resolvedPin && isValidPincode(resolvedPin) && !get().deliveryPincode) {
+          void get().autoFillDeliveryPincode(resolvedPin);
+        }
         set({
           isSubmitting: false,
           investigation: result,
@@ -258,9 +415,15 @@ export const useAppStore = create<AppState>((set, get) => {
         });
 
         if (isActiveStatus(result.status)) {
-          startPolling(result.id);
+          startPolling(result.id, reqActiveUrl, reqToken);
         }
       } catch (err) {
+        if (
+          reqToken !== investigationRequestToken ||
+          get().activeTabUrl !== reqActiveUrl
+        ) {
+          return;
+        }
         const message =
           err instanceof ApiClientError
             ? err.message
@@ -273,28 +436,49 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     retryCurrentInvestigation: async () => {
-      const { investigation, backendUrl, isSubmitting } = get();
+      const { investigation, backendUrl, isSubmitting, activeTabUrl } = get();
       if (isSubmitting) return;
       if (!investigation) {
         await get().investigateCurrentProduct(true);
         return;
       }
 
-      stopPolling();
-      set({ isSubmitting: true, investigationError: null });
+      invalidateInvestigationRequests();
+      const reqToken = investigationRequestToken;
+      const reqActiveUrl = activeTabUrl;
+      set({
+        isSubmitting: true,
+        isRecalculatingCosts: false,
+        investigationError: null,
+      });
 
       try {
         const result = await retryInvestigation(backendUrl, investigation.id);
+        if (
+          reqToken !== investigationRequestToken ||
+          get().activeTabUrl !== reqActiveUrl
+        ) {
+          return;
+        }
         set({
           isSubmitting: false,
           investigation: result,
-          investigationError: null,
+          investigationError:
+            result.status === 'failed'
+              ? result.error_message || 'Investigation failed.'
+              : null,
           backendState: 'online',
         });
         if (isActiveStatus(result.status)) {
-          startPolling(result.id);
+          startPolling(result.id, reqActiveUrl, reqToken);
         }
       } catch (err) {
+        if (
+          reqToken !== investigationRequestToken ||
+          get().activeTabUrl !== reqActiveUrl
+        ) {
+          return;
+        }
         const message =
           err instanceof ApiClientError
             ? err.message
@@ -307,22 +491,45 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     selectUsagePreset: async (preset: UsagePresetId) => {
-      const { investigation, backendUrl, isRecalculatingCosts } = get();
+      const { investigation, backendUrl, isRecalculatingCosts, activeTabUrl } =
+        get();
       if (!investigation || isRecalculatingCosts) return;
       if (investigation.cost_result?.selected_preset === preset) return;
+
+      costRequestToken += 1;
+      const reqCostToken = costRequestToken;
+      const reqInvToken = investigationRequestToken;
+      const reqActiveUrl = activeTabUrl;
+      const reqInvestigationId = investigation.id;
 
       set({ isRecalculatingCosts: true, investigationError: null });
       try {
         const updated = await recalculateInvestigationCosts(
           backendUrl,
-          investigation.id,
+          reqInvestigationId,
           preset,
         );
+        if (
+          reqCostToken !== costRequestToken ||
+          reqInvToken !== investigationRequestToken ||
+          get().activeTabUrl !== reqActiveUrl ||
+          get().investigation?.id !== reqInvestigationId
+        ) {
+          return;
+        }
         set({
           investigation: updated,
           isRecalculatingCosts: false,
         });
       } catch (err) {
+        if (
+          reqCostToken !== costRequestToken ||
+          reqInvToken !== investigationRequestToken ||
+          get().activeTabUrl !== reqActiveUrl ||
+          get().investigation?.id !== reqInvestigationId
+        ) {
+          return;
+        }
         const message =
           err instanceof ApiClientError
             ? err.message
@@ -335,14 +542,15 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     loadRecentInvestigations: async () => {
-      const { backendUrl, selectedCompareIds } = get();
+      const { backendUrl } = get();
       set({ compareError: null });
       try {
         const recent = await fetchRecentInvestigations(backendUrl);
         const byId = new Map(recent.map((r) => [r.investigation_id, r]));
+        const currentSelected = get().selectedCompareIds;
 
         // Keep only existing comparable items that match the first selected item's category
-        let nextSelected = selectedCompareIds.filter((id) => {
+        let nextSelected = currentSelected.filter((id) => {
           const item = byId.get(id);
           return item !== undefined && isItemCategoryAvailable(item);
         });
@@ -360,11 +568,19 @@ export const useAppStore = create<AppState>((set, get) => {
           nextSelected = pickInitialSameCategoryPair(recent);
         }
 
+        const selectionChanged = !sameSelection(currentSelected, nextSelected);
+        if (selectionChanged) {
+          invalidateCompareRequests();
+        }
+
         set({
           recentInvestigations: recent,
           selectedCompareIds: nextSelected,
+          isLoadingCompare: selectionChanged ? false : get().isLoadingCompare,
           compareResult:
-            nextSelected.length < 2 ? null : get().compareResult,
+            nextSelected.length < 2 || selectionChanged
+              ? null
+              : get().compareResult,
         });
         if (nextSelected.length >= 2 && get().compareResult === null) {
           await get().runComparison();
@@ -382,9 +598,11 @@ export const useAppStore = create<AppState>((set, get) => {
       const { selectedCompareIds: current, recentInvestigations: recent } = get();
       if (current.includes(investigationId)) {
         const next = current.filter((id) => id !== investigationId);
+        invalidateCompareRequests();
         set({
           selectedCompareIds: next,
-          compareResult: next.length < 2 ? null : get().compareResult,
+          compareResult: null,
+          isLoadingCompare: false,
           compareError: null,
         });
         return;
@@ -407,16 +625,30 @@ export const useAppStore = create<AppState>((set, get) => {
         set({ compareError: 'You can compare up to 3 products at once.' });
         return;
       }
+      invalidateCompareRequests();
       set({
         selectedCompareIds: [...current, investigationId],
+        compareResult: null,
+        isLoadingCompare: false,
         compareError: null,
       });
     },
 
     clearCompareSelection: () => {
+      invalidateCompareRequests();
       set({
         selectedCompareIds: [],
         compareResult: null,
+        isLoadingCompare: false,
+        compareError: null,
+      });
+    },
+
+    setComparePreset: (preset: UsagePresetId) => {
+      invalidateCompareRequests();
+      set({
+        comparePreset: preset,
+        isLoadingCompare: false,
         compareError: null,
       });
     },
@@ -429,30 +661,39 @@ export const useAppStore = create<AppState>((set, get) => {
         recentInvestigations,
       } = get();
       const preset = presetOverride ?? comparePreset;
-      if (selectedCompareIds.length < 2) {
+      const requestIds = [...selectedCompareIds];
+      if (requestIds.length < 2) {
+        invalidateCompareRequests();
         set({
+          isLoadingCompare: false,
           compareError: 'Select at least 2 products in the same category to compare.',
         });
         return;
       }
 
-      const selectedItems = selectedCompareIds
+      const selectedItems = requestIds
         .map((id) => recentInvestigations.find((r) => r.investigation_id === id))
         .filter((item): item is RecentInvestigationItem => item !== undefined);
       if (selectedItems.some((item) => !isItemCategoryAvailable(item))) {
+        invalidateCompareRequests();
         set({
+          isLoadingCompare: false,
           compareError: 'Category unavailable: cannot compare products without a category.',
         });
         return;
       }
       const distinctCategories = new Set(selectedItems.map((i) => i.category));
       if (distinctCategories.size > 1) {
+        invalidateCompareRequests();
         set({
+          isLoadingCompare: false,
           compareError: 'Only products in the same category can be compared.',
         });
         return;
       }
 
+      invalidateCompareRequests();
+      const reqCompareToken = compareRequestToken;
       set({
         isLoadingCompare: true,
         compareError: null,
@@ -461,14 +702,28 @@ export const useAppStore = create<AppState>((set, get) => {
       try {
         const result = await compareInvestigations(
           backendUrl,
-          selectedCompareIds,
+          requestIds,
           preset,
         );
+        if (
+          reqCompareToken !== compareRequestToken ||
+          !sameSelection(get().selectedCompareIds, requestIds) ||
+          get().comparePreset !== preset
+        ) {
+          return;
+        }
         set({
           compareResult: result,
           isLoadingCompare: false,
         });
       } catch (err) {
+        if (
+          reqCompareToken !== compareRequestToken ||
+          !sameSelection(get().selectedCompareIds, requestIds) ||
+          get().comparePreset !== preset
+        ) {
+          return;
+        }
         const message =
           err instanceof ApiClientError
             ? err.message

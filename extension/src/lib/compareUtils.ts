@@ -10,6 +10,7 @@ const COMPARABLE_CATEGORIES = new Set([
   'washing_machines',
   'water_purifiers',
   'audio_wearables',
+  'packaged_food',
 ]);
 
 const CATEGORY_PLURAL_LABELS: Record<string, string> = {
@@ -22,6 +23,7 @@ const CATEGORY_PLURAL_LABELS: Record<string, string> = {
   washing_machines: 'washing machines',
   water_purifiers: 'water purifiers',
   audio_wearables: 'audio & wearables',
+  packaged_food: 'packaged food',
 };
 
 const CATEGORY_SINGULAR_LABELS: Record<string, string> = {
@@ -34,6 +36,7 @@ const CATEGORY_SINGULAR_LABELS: Record<string, string> = {
   washing_machines: 'Washing Machine',
   water_purifiers: 'Water Purifier',
   audio_wearables: 'Audio',
+  packaged_food: 'Packaged Food',
 };
 
 export function isItemCategoryAvailable(item: {

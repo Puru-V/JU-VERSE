@@ -108,6 +108,86 @@ export interface HiddenLimitation {
   retrieved_at: string;
 }
 
+export interface LabTestCategory {
+  name: string;
+  status: 'pass' | 'fail' | 'unknown';
+  detail: string | null;
+}
+
+export interface LabEvidence {
+  source_name: string;
+  source_url: string;
+  product_name: string | null;
+  brand: string | null;
+  verdict: 'pass' | 'fail' | 'unknown';
+  lab_name: string | null;
+  report_date: string | null;
+  tested_batch: string | null;
+  mfg_date: string | null;
+  exp_date: string | null;
+  test_summary?: LabTestCategory[];
+  macro_highlights?: string[];
+  batch_match_status: 'matched' | 'mismatch' | 'historical_context';
+  context_note: string;
+}
+
+export type FoodCheckVerdict =
+  | 'Matches label'
+  | 'Mismatch found'
+  | 'Unable to verify';
+
+export interface NutrientComparison {
+  nutrient: string;
+  listing_value: string | null;
+  official_value: string | null;
+  normalized_unit: string | null;
+  listing_normalized: number | null;
+  official_normalized: number | null;
+  status: FoodCheckVerdict;
+  explanation: string;
+}
+
+export interface FoodCheckResult {
+  verdict: FoodCheckVerdict;
+  summary: string;
+  product_name: string;
+  brand: string | null;
+  flavour: string | null;
+  pack_size: string | null;
+  official_pack_size: string | null;
+  pack_size_match: 'matched' | 'mismatch' | 'unknown';
+  barcode: string | null;
+  batch_number: string | null;
+  nutrition_source: 'product_api' | 'listing_nutrition_section' | 'unavailable';
+  listing_serving_basis: string | null;
+  official_serving_basis: string | null;
+  allergen_claims: string[];
+  nutrition_claims: string[];
+  comparisons: NutrientComparison[];
+  missing_fields: string[];
+  official_label_url: string | null;
+  used_gemini_extraction: boolean;
+  price_per_100_unit_inr?: number | null;
+  price_per_100_unit_label?: string | null;
+  price_per_gram_protein_inr?: number | null;
+}
+
+export interface CommunitySourceLink {
+  platform: 'reddit' | 'twitter' | 'x' | 'other';
+  title: string;
+  url: string;
+  snippet: string | null;
+}
+
+export interface CommunityNotes {
+  summary: string;
+  positives: string[];
+  watchouts: string[];
+  sources: CommunitySourceLink[];
+  disclaimer: string;
+  retrieved_at: string;
+}
+
 export interface SpecPoliceResult {
   identity: ProductIdentity;
   verdict: 'verified' | 'discrepancies_found' | 'partial' | 'unavailable';
@@ -121,6 +201,9 @@ export interface SpecPoliceResult {
   claims: SpecClaim[];
   internal_contradictions: InternalContradiction[];
   hidden_limitations: HiddenLimitation[];
+  food_check?: FoodCheckResult | null;
+  lab_evidence?: LabEvidence | null;
+  community_notes?: CommunityNotes | null;
   manufacturer_cache_hit: boolean;
   llm_provider_used: string | null;
   verified_at: string;
@@ -170,6 +253,7 @@ export interface ListingSnapshot {
   price_inr: number | null;
   currency: string;
   image_url: string | null;
+  pincode?: string | null;
   specs: Record<string, string>;
   highlights: string[];
   fetched_at: string;
@@ -368,13 +452,32 @@ export function createInvestigation(
   productUrl: string,
   forceRefresh = false,
   fetchImpl: typeof fetch = fetch,
+  pincode?: string | null,
+  lat?: number | null,
+  lng?: number | null,
 ): Promise<InvestigationResponse> {
+  const payload: Record<string, unknown> = {
+    url: productUrl,
+    force_refresh: forceRefresh,
+  };
+  if (typeof pincode === 'string' && pincode.trim().length > 0) {
+    payload.pincode = pincode.trim();
+  }
+  if (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng)
+  ) {
+    payload.lat = lat;
+    payload.lng = lng;
+  }
   return requestJson<InvestigationResponse>(
     baseUrl,
     '/api/v1/investigations',
     {
       method: 'POST',
-      body: JSON.stringify({ url: productUrl, force_refresh: forceRefresh }),
+      body: JSON.stringify(payload),
     },
     fetchImpl,
   );

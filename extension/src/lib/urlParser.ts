@@ -1,4 +1,4 @@
-export type Marketplace = 'amazon_in' | 'flipkart';
+export type Marketplace = 'amazon_in' | 'flipkart' | 'instamart' | 'blinkit';
 
 export interface ParsedProductUrl {
   supported: true;
@@ -7,6 +7,7 @@ export interface ParsedProductUrl {
   productId: string;
   canonicalUrl: string;
   originalUrl: string;
+  requiresPincode: boolean;
 }
 
 export interface UnsupportedProductUrl {
@@ -21,12 +22,27 @@ export type UrlParseResult = ParsedProductUrl | UnsupportedProductUrl;
 
 const AMAZON_IN_HOSTS = new Set(['amazon.in', 'www.amazon.in', 'm.amazon.in']);
 const FLIPKART_HOSTS = new Set(['flipkart.com', 'www.flipkart.com', 'dl.flipkart.com']);
+const SWIGGY_HOSTS = new Set(['swiggy.com', 'www.swiggy.com', 'm.swiggy.com']);
+const INSTAMART_HOSTS = new Set(['instamart.in', 'www.instamart.in']);
+const BLINKIT_HOSTS = new Set(['blinkit.com', 'www.blinkit.com', 'm.blinkit.com']);
 
 const AMAZON_PRODUCT_REGEX = /(?:^|\/)(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?:\/|$)/i;
 const FLIPKART_PRODUCT_REGEX = /^(?:\/[^/]+)?\/p\/([a-zA-Z0-9]{6,64})(?:\/|$)/;
+const INSTAMART_SWIGGY_REGEX =
+  /^\/instamart\/(?:item\/|p\/(?:[^/]+\/|[^/]+-))([A-Z0-9]{8,20})(?:\/|$)/;
+const INSTAMART_APEX_REGEX =
+  /^\/(?:item\/|p\/(?:[^/]+\/|[^/]+-))([A-Z0-9]{8,20})(?:\/|$)/;
+const BLINKIT_PRODUCT_REGEX = /^(?:\/prn\/[^/]+)?\/prid\/(\d{3,16})(?:\/|$)/;
+const SPIN_ID_REGEX = /^[A-Za-z0-9]{6,32}$/;
+const PINCODE_REGEX = /^[1-9]\d{5}$/;
+
+export function isValidPincode(pincode: string | null | undefined): boolean {
+  return PINCODE_REGEX.test((pincode ?? '').trim());
+}
 
 /**
- * Strictly validate supported Amazon India and Flipkart product-detail URLs.
+ * Strictly validate supported Amazon India, Flipkart, Swiggy Instamart,
+ * and Blinkit individual product-detail URLs.
  * Mirrors backend/app/services/url_validator.py.
  */
 export function parseProductUrl(rawUrl: string | undefined | null): UrlParseResult {
@@ -84,6 +100,7 @@ export function parseProductUrl(rawUrl: string | undefined | null): UrlParseResu
       productId: asin,
       canonicalUrl: `https://www.amazon.in/dp/${asin}`,
       originalUrl: url,
+      requiresPincode: false,
     };
   }
 
@@ -113,13 +130,96 @@ export function parseProductUrl(rawUrl: string | undefined | null): UrlParseResu
       productId: pid || itemId,
       canonicalUrl,
       originalUrl: url,
+      requiresPincode: false,
+    };
+  }
+
+  if (SWIGGY_HOSTS.has(host)) {
+    if (!path.startsWith('/instamart')) {
+      return {
+        supported: false,
+        reason: 'not_product_page',
+        marketplaceHint: 'instamart',
+        message: 'Open a specific Swiggy Instamart product page to investigate.',
+        originalUrl: url,
+      };
+    }
+    const match = INSTAMART_SWIGGY_REGEX.exec(path);
+    if (!match) {
+      return {
+        supported: false,
+        reason: 'not_product_page',
+        marketplaceHint: 'instamart',
+        message: 'Open an individual Instamart product page to investigate.',
+        originalUrl: url,
+      };
+    }
+    const spinParam = parsed.searchParams.get('spin_id')?.trim() || '';
+    const spinId = SPIN_ID_REGEX.test(spinParam) ? spinParam : match[1];
+    return {
+      supported: true,
+      marketplace: 'instamart',
+      marketplaceLabel: 'Instamart',
+      productId: spinId,
+      canonicalUrl: `https://www.swiggy.com/instamart/item/${spinId}`,
+      originalUrl: url,
+      requiresPincode: true,
+    };
+  }
+
+  if (INSTAMART_HOSTS.has(host)) {
+    const match = INSTAMART_APEX_REGEX.exec(path);
+    if (!match) {
+      return {
+        supported: false,
+        reason: 'not_product_page',
+        marketplaceHint: 'instamart',
+        message: 'Open an individual Instamart product page to investigate.',
+        originalUrl: url,
+      };
+    }
+    const spinParam = parsed.searchParams.get('spin_id')?.trim() || '';
+    const spinId = SPIN_ID_REGEX.test(spinParam) ? spinParam : match[1];
+    return {
+      supported: true,
+      marketplace: 'instamart',
+      marketplaceLabel: 'Instamart',
+      productId: spinId,
+      canonicalUrl: `https://www.swiggy.com/instamart/item/${spinId}`,
+      originalUrl: url,
+      requiresPincode: true,
+    };
+  }
+
+  if (BLINKIT_HOSTS.has(host)) {
+    const match = BLINKIT_PRODUCT_REGEX.exec(path);
+    if (!match) {
+      return {
+        supported: false,
+        reason: 'not_product_page',
+        marketplaceHint: 'blinkit',
+        message: 'Open an individual Blinkit product page (/prn/.../prid/...) to investigate.',
+        originalUrl: url,
+      };
+    }
+    const prid = match[1];
+    const cleanPath = path.replace(/\/+$/, '');
+    return {
+      supported: true,
+      marketplace: 'blinkit',
+      marketplaceLabel: 'Blinkit',
+      productId: prid,
+      canonicalUrl: `https://blinkit.com${cleanPath}`,
+      originalUrl: url,
+      requiresPincode: true,
     };
   }
 
   return {
     supported: false,
     reason: 'unsupported_domain',
-    message: 'Only Amazon India (amazon.in) and Flipkart (flipkart.com) product pages are supported.',
+    message:
+      'Only Amazon India, Flipkart, Swiggy Instamart, and Blinkit product pages are supported.',
     originalUrl: url,
   };
 }

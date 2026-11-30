@@ -5,6 +5,7 @@ import {
   EmptyPanel,
   ErrorPanel,
   InvestigationProgressPanel,
+  LabReportPanel,
   ListingOverviewPanel,
   SourcesPanel,
   SpecPolicePanel,
@@ -34,6 +35,15 @@ export function NavTabs() {
     investigation?.status === 'verifying_specs' ||
     investigation?.status === 'estimating_costs';
 
+  const isFoodMode =
+    (parsedUrl.supported &&
+      (parsedUrl.marketplace === 'instamart' ||
+        parsedUrl.marketplace === 'blinkit')) ||
+    investigation?.spec_result?.identity?.category === 'packaged_food' ||
+    Boolean(investigation?.spec_result?.food_check);
+
+  const hasLabReport = Boolean(investigation?.spec_result?.lab_evidence);
+
   return (
     <Tabs
       value={activeSection}
@@ -42,8 +52,20 @@ export function NavTabs() {
     >
       <TabsList>
         <TabsTrigger value="overview">Overview</TabsTrigger>
-        <TabsTrigger value="specs">Specs</TabsTrigger>
-        <TabsTrigger value="costs">Costs</TabsTrigger>
+        <TabsTrigger value="specs">{isFoodMode ? 'Label' : 'Specs'}</TabsTrigger>
+        {isFoodMode ? (
+          <TabsTrigger value="lab" className="gap-1">
+            Lab Report
+            {hasLabReport && (
+              <span
+                className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600"
+                title="Trustified report found"
+              />
+            )}
+          </TabsTrigger>
+        ) : (
+          <TabsTrigger value="costs">Costs</TabsTrigger>
+        )}
         <TabsTrigger value="compare">Compare</TabsTrigger>
         <TabsTrigger value="sources">Sources</TabsTrigger>
       </TabsList>
@@ -70,7 +92,10 @@ export function NavTabs() {
           ) : (
             <>
               {isInProgress && (
-                <InvestigationProgressPanel investigation={investigation} />
+                <InvestigationProgressPanel
+                  investigation={investigation}
+                  isFoodMode={isFoodMode}
+                />
               )}
 
               {(investigationError || investigation?.status === 'failed') && (
@@ -90,6 +115,7 @@ export function NavTabs() {
                   investigation={investigation}
                   onOpenSpecs={() => setActiveSection('specs')}
                   onOpenCosts={() => setActiveSection('costs')}
+                  onOpenLabReport={() => setActiveSection('lab')}
                 />
               ) : (
                 !isInProgress &&
@@ -97,7 +123,11 @@ export function NavTabs() {
                 investigation?.status !== 'failed' && (
                   <EmptyPanel
                     title="Product detected"
-                    message={`Ready to inspect this ${parsedUrl.marketplaceLabel} listing (${parsedUrl.productId}) and verify specifications against official manufacturer sources. Click "Investigate Product" above.`}
+                    message={
+                      isFoodMode
+                        ? `Ready to check this ${parsedUrl.marketplaceLabel} packaged-food listing against the manufacturer label and any available Trustified lab report. Click "Check Product" above.`
+                        : `Ready to inspect this ${parsedUrl.marketplaceLabel} listing and verify specifications against official manufacturer sources. Click "Investigate Product" above.`
+                    }
                   />
                 )
               )}
@@ -107,33 +137,63 @@ export function NavTabs() {
 
         <TabsContent value="specs" className="space-y-2.5">
           {isInProgress ? (
-            <InvestigationProgressPanel investigation={investigation} />
+            <InvestigationProgressPanel
+              investigation={investigation}
+              isFoodMode={isFoodMode}
+            />
           ) : investigation?.spec_result ? (
-            <SpecPolicePanel specResult={investigation.spec_result} />
+            <SpecPolicePanel
+              specResult={investigation.spec_result}
+              onOpenLabReport={() => setActiveSection('lab')}
+            />
           ) : (
             <EmptyPanel
-              title="SpecPolice — Specification Verification"
-              message="Run an investigation on a supported product listing to compare marketplace claims against official manufacturer specifications."
+              title={
+                isFoodMode
+                  ? 'Packaged Food Label Check'
+                  : 'SpecPolice — Specification Verification'
+              }
+              message={
+                isFoodMode
+                  ? 'Click "Check Product" to verify nutrition and pack claims against the official manufacturer label.'
+                  : 'Run an investigation on a supported product listing to compare marketplace claims against official manufacturer specifications.'
+              }
             />
           )}
         </TabsContent>
 
-        <TabsContent value="costs" className="space-y-2.5">
-          {isInProgress ? (
-            <InvestigationProgressPanel investigation={investigation} />
-          ) : investigation?.cost_result ? (
-            <CostsPanel
-              costResult={investigation.cost_result}
-              isUpdating={isRecalculatingCosts}
-              onSelectPreset={(preset) => void selectUsagePreset(preset)}
-            />
-          ) : (
-            <EmptyPanel
-              title="AfterBuy — Ownership Cost Analysis"
-              message="Run an investigation on a supported product listing to calculate 1-year, 3-year, and 5-year ownership costs with usage presets."
-            />
-          )}
-        </TabsContent>
+        {isFoodMode ? (
+          <TabsContent value="lab" className="space-y-2.5">
+            {isInProgress ? (
+              <InvestigationProgressPanel
+                investigation={investigation}
+                isFoodMode={true}
+              />
+            ) : (
+              <LabReportPanel
+                labEvidence={investigation?.spec_result?.lab_evidence ?? null}
+                hasInvestigation={Boolean(investigation?.spec_result)}
+              />
+            )}
+          </TabsContent>
+        ) : (
+          <TabsContent value="costs" className="space-y-2.5">
+            {isInProgress ? (
+              <InvestigationProgressPanel investigation={investigation} />
+            ) : investigation?.cost_result ? (
+              <CostsPanel
+                costResult={investigation.cost_result}
+                isUpdating={isRecalculatingCosts}
+                onSelectPreset={(preset) => void selectUsagePreset(preset)}
+              />
+            ) : (
+              <EmptyPanel
+                title="AfterBuy — Ownership Cost Analysis"
+                message="Run an investigation on a supported product listing to calculate 1-year, 3-year, and 5-year ownership costs with usage presets."
+              />
+            )}
+          </TabsContent>
+        )}
 
         <TabsContent value="compare">
           <ComparePanel />

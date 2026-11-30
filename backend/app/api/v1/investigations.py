@@ -81,7 +81,11 @@ async def create_investigation(
     service = _get_service(request)
     try:
         outcome = await service.start_or_reuse(
-            payload.url, force_refresh=payload.force_refresh
+            payload.url,
+            force_refresh=payload.force_refresh,
+            pincode=payload.pincode,
+            lat=payload.lat,
+            lng=payload.lng,
         )
     except ProductUrlValidationError as exc:
         raise HTTPException(

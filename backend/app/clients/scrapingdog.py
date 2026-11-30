@@ -49,6 +49,13 @@ class GoogleSearchResult:
     position: int | None = None
 
 
+@dataclass(frozen=True)
+class GoogleAIModeResult:
+    text_blocks: list[str]
+    references: list[dict[str, Any]]
+    raw: dict[str, Any]
+
+
 def _flatten_chatgpt_content(content: Any) -> str:
     """Flatten Scrapingdog ChatGPT assistant blocks (paragraphs, code blocks, lists) to text."""
     if isinstance(content, str):
@@ -207,9 +214,10 @@ class ScrapingdogClient:
         url: str,
         *,
         dynamic: bool = False,
+        wait_ms: int | None = None,
     ) -> str:
         """
-        Fetch a marketplace product-detail HTML page via Scrapingdog /scrape.
+        Fetch a web page HTML via Scrapingdog General Scraper (/scrape).
         Tracks scrape_call_count so tests and live checks can verify 0 calls on reuse.
         """
         if not self._api_key:
@@ -218,14 +226,18 @@ class ScrapingdogClient:
             )
 
         self.scrape_call_count += 1
+        params: dict[str, Any] = {
+            "api_key": self._api_key,
+            "url": url,
+            "dynamic": "true" if dynamic else "false",
+        }
+        if dynamic and wait_ms is not None and wait_ms > 0:
+            params["wait"] = min(int(wait_ms), 35000)
+
         response = await self._request_json(
             "GET",
             "/scrape",
-            params={
-                "api_key": self._api_key,
-                "url": url,
-                "dynamic": "true" if dynamic else "false",
-            },
+            params=params,
         )
 
         if response.status_code != 200:
@@ -237,6 +249,150 @@ class ScrapingdogClient:
         if not html or not html.strip():
             raise ScrapingdogError("Scrapingdog returned an empty response body.")
         return html
+
+    async def fetch_instamart_product(
+        self,
+        spin_id: str,
+        *,
+        pincode: str | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
+    ) -> dict[str, Any]:
+        """
+        Fetch structured Instamart product JSON via Scrapingdog /swiggy/instamart/product.
+        Always uses catalog spin_id (not store sku_id) and delivery pincode or lat/lng.
+        """
+        if not self._api_key:
+            raise ScrapingdogNotConfiguredError(
+                "SCRAPINGDOG_API_KEY is not configured in backend/.env."
+            )
+
+        self.scrape_call_count += 1
+        params: dict[str, Any] = {
+            "api_key": self._api_key,
+            "product_id": spin_id,
+        }
+        if pincode:
+            params["pincode"] = pincode
+        elif lat is not None and lng is not None:
+            params["lat"] = lat
+            params["lng"] = lng
+
+        response = await self._request_json(
+            "GET",
+            "/swiggy/instamart/product",
+            params=params,
+        )
+        if response.status_code != 200:
+            raise ScrapingdogError(
+                f"Scrapingdog Instamart product API failed (HTTP {response.status_code})."
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ScrapingdogError("Scrapingdog Instamart API returned invalid JSON.") from exc
+        if not isinstance(data, dict) or not data:
+            raise ScrapingdogError("Scrapingdog Instamart API returned an empty payload.")
+        return data
+
+    async def fetch_blinkit_product(
+        self,
+        product_id: str,
+        *,
+        pincode: str | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
+    ) -> dict[str, Any]:
+        """
+        Fetch structured Blinkit product JSON via Scrapingdog /blinkit/product
+        using product_id and delivery pincode or lat/lon.
+        """
+        if not self._api_key:
+            raise ScrapingdogNotConfiguredError(
+                "SCRAPINGDOG_API_KEY is not configured in backend/.env."
+            )
+
+        self.scrape_call_count += 1
+        params: dict[str, Any] = {
+            "api_key": self._api_key,
+            "product_id": product_id,
+        }
+        if pincode:
+            params["pincode"] = pincode
+        elif lat is not None and lng is not None:
+            params["lat"] = lat
+            params["lon"] = lng
+
+        response = await self._request_json(
+            "GET",
+            "/blinkit/product",
+            params=params,
+        )
+        if response.status_code != 200:
+            raise ScrapingdogError(
+                f"Scrapingdog Blinkit product API failed (HTTP {response.status_code})."
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ScrapingdogError("Scrapingdog Blinkit API returned invalid JSON.") from exc
+        if not isinstance(data, dict) or not data:
+            raise ScrapingdogError("Scrapingdog Blinkit API returned an empty payload.")
+        return data
+
+    async def query_google_ai_mode(
+        self,
+        query: str,
+        *,
+        country: str = "in",
+    ) -> GoogleAIModeResult:
+        """
+        Query Scrapingdog Google AI Mode SERP API (GET /google/ai_mode).
+        Returns synthesized text blocks alongside grounded source references.
+        """
+        if not self._api_key:
+            raise ScrapingdogNotConfiguredError(
+                "SCRAPINGDOG_API_KEY is not configured in backend/.env."
+            )
+
+        self.google_search_call_count += 1
+        response = await self._request_json(
+            "GET",
+            "/google/ai_mode",
+            params={
+                "api_key": self._api_key,
+                "query": query,
+                "country": country,
+            },
+        )
+        if response.status_code != 200:
+            raise ScrapingdogError(
+                f"Scrapingdog Google AI Mode API failed (HTTP {response.status_code})."
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ScrapingdogError("Scrapingdog Google AI Mode returned invalid JSON.") from exc
+        if not isinstance(data, dict):
+            raise ScrapingdogError("Scrapingdog Google AI Mode returned unexpected payload.")
+
+        blocks: list[str] = []
+        for blk in data.get("text_blocks") or []:
+            if not isinstance(blk, dict):
+                continue
+            snippet = blk.get("snippet")
+            if isinstance(snippet, str) and snippet.strip():
+                blocks.append(snippet.strip())
+            for item in blk.get("list") or blk.get("items") or []:
+                if isinstance(item, dict):
+                    item_text = item.get("snippet") or item.get("text") or item.get("title")
+                    if isinstance(item_text, str) and item_text.strip():
+                        blocks.append(f"- {item_text.strip()}")
+                elif isinstance(item, str) and item.strip():
+                    blocks.append(f"- {item.strip()}")
+
+        refs = [r for r in (data.get("references") or []) if isinstance(r, dict)]
+        return GoogleAIModeResult(text_blocks=blocks, references=refs, raw=data)
 
     async def google_search(
         self,

@@ -52,6 +52,20 @@ BRAND_OFFICIAL_DOMAINS: dict[str, tuple[str, ...]] = {
     "aquaguard": ("eurekaforbes.com",),
     "boat": ("boat-lifestyle.com",),
     "jbl": ("in.jbl.com", "jbl.com"),
+    # Packaged food manufacturers
+    "amul": ("amul.com", "shop.amul.com"),
+    "epigamia": ("epigamia.com",),
+    "yogabar": ("yogabars.in",),
+    "saffola": ("saffola.in", "marico.com"),
+    "quaker": ("quaker.co.in", "quakeroats.com"),
+    "kellogg's": ("kelloggs.in", "kelloggs.com"),
+    "kelloggs": ("kelloggs.in", "kelloggs.com"),
+    "nestle": ("nestle.in", "nestle.com"),
+    "britannia": ("britannia.co.in",),
+    "muscleblaze": ("muscleblaze.com",),
+    "the whole truth": ("thewholetruthfoods.com",),
+    "whole truth": ("thewholetruthfoods.com",),
+    "pintola": ("pintola.in",),
 }
 
 # Third-party retail / aggregator / review domains to exclude from official sources
@@ -60,6 +74,12 @@ EXCLUDED_THIRD_PARTY_DOMAINS = frozenset(
         "amazon.in",
         "amazon.com",
         "flipkart.com",
+        "swiggy.com",
+        "instamart.in",
+        "blinkit.com",
+        "zeptonow.com",
+        "bigbasket.com",
+        "trustified.in",
         "croma.com",
         "reliancedigital.in",
         "vijaysales.com",
