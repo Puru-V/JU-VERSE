@@ -118,7 +118,7 @@ export function NavTabs() {
             {hasLabReport && (
               <span
                 aria-hidden="true"
-                className="inline-block h-1.5 w-1.5 rounded-full bg-[#9BC3DD]"
+                className="inline-block h-1.5 w-1.5 rounded-full bg-[#0B5E42]"
               />
             )}
           </TabsTrigger>
@@ -275,8 +275,8 @@ export function NavTabs() {
       </div>
 
       {/* Compact Sticky Footer Action Bar */}
-      <footer className="flex items-center justify-between gap-3 border-t border-[#36393E] bg-[#18191A] px-4 py-3 shrink-0">
-        <small className="jv-mono text-[11px] text-[#BAC3CD] truncate">
+      <footer className="flex items-center justify-between gap-3 border-t border-[#D8CBBE] bg-[#FAF3EB] px-4 py-3 shrink-0">
+        <small className="jv-mono text-[11px] text-[#5C554E] truncate">
           {footerMeta}
         </small>
 

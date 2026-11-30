@@ -24,16 +24,19 @@ export function Header() {
         : 'Checking';
 
   return (
-    <header className="flex items-center justify-between gap-3 border-b border-[#343638] bg-[#18191A] px-4 py-3">
+    <header className="flex items-center justify-between gap-3 border-b border-[#DFD4C7] bg-[#FAF3EB] px-4 py-3">
       <div className="flex items-center gap-2.5 min-w-0">
         <span className="jv-logo-mark" aria-hidden="true" />
-        <span className="text-[15px] font-bold tracking-[-0.045em] text-[#F4F6F8]">
+        <span className="text-[15px] font-bold tracking-[-0.045em] text-[#222729]">
           JU-VERSE
         </span>
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        <Badge variant={badgeVariant} className="jv-mono text-[10px] tracking-[0.04em]">
+        <Badge
+          variant={badgeVariant}
+          className="jv-mono text-[10px] tracking-[0.04em]"
+        >
           {statusLabel}
         </Badge>
         <Button
