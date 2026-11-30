@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from tenacity import (
+    AsyncRetrying,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
+
+from app.core.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
+
+
+class ScrapingdogError(Exception):
+    """Base error for Scrapingdog client operations."""
+
+
+class ScrapingdogNotConfiguredError(ScrapingdogError):
+    """Raised when SCRAPINGDOG_API_KEY is missing."""
+
+
+class ScrapingdogTransientError(ScrapingdogError):
+    """Retryable transient error (network failure or 5xx/429)."""
+
+
+@dataclass(frozen=True)
+class ScrapingdogAccountStatus:
+    valid: bool
+    status_code: int
+    requests_used: int | None = None
+    request_limit: int | None = None
+    remaining_credits: int | None = None
+    message: str | None = None
+
+
+class ScrapingdogClient:
+    """
+    Configurable async HTTPX client for future Scrapingdog API integrations.
+    Uses a single SCRAPINGDOG_API_KEY locally and stays extensible for future adapters.
+    """
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str = "https://api.scrapingdog.com",
+        timeout_seconds: float = 20.0,
+        max_retries: int = 2,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key.strip() if api_key else None
+        self._base_url = base_url.rstrip("/")
+        self._timeout = httpx.Timeout(timeout_seconds)
+        self._max_retries = max(1, max_retries)
+        self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+
+    @classmethod
+    def from_settings(cls, settings: Settings | None = None) -> ScrapingdogClient:
+        cfg = settings or get_settings()
+        return cls(
+            api_key=cfg.scrapingdog_api_key,
+            base_url=cfg.scrapingdog_base_url,
+            timeout_seconds=cfg.scrapingdog_timeout_seconds,
+        )
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self._api_key)
+
+    async def __aenter__(self) -> ScrapingdogClient:
+        self._ensure_client()
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+    def _ensure_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                base_url=self._base_url,
+                timeout=self._timeout,
+                transport=self._transport,
+                headers={"Accept": "application/json"},
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
+
+    async def _request_json(self, method: str, path: str, params: dict[str, Any]) -> httpx.Response:
+        client = self._ensure_client()
+        async for attempt in AsyncRetrying(
+            stop=stop_after_attempt(self._max_retries),
+            wait=wait_exponential(multiplier=0.5, min=0.5, max=4.0),
+            retry=retry_if_exception_type((httpx.TransportError, ScrapingdogTransientError)),
+            reraise=True,
+        ):
+            with attempt:
+                response = await client.request(method, path, params=params)
+                if response.status_code in {429, 500, 502, 503, 504}:
+                    raise ScrapingdogTransientError(
+                        f"Transient Scrapingdog status {response.status_code}"
+                    )
+                return response
+        raise ScrapingdogError("Unexpected retry exit.")
+
+    async def validate_credentials(self) -> ScrapingdogAccountStatus:
+        """
+        Zero-credit credential validation via Scrapingdog's /account endpoint.
+        Never called automatically on startup or /health.
+        """
+        if not self._api_key:
+            raise ScrapingdogNotConfiguredError(
+                "SCRAPINGDOG_API_KEY is not configured in backend/.env."
+            )
+
+        response = await self._request_json(
+            "GET",
+            "/account",
+            params={"api_key": self._api_key},
+        )
+
+        if response.status_code != 200:
+            return ScrapingdogAccountStatus(
+                valid=False,
+                status_code=response.status_code,
+                message=f"Scrapingdog rejected credentials (HTTP {response.status_code}).",
+            )
+
+        data = response.json()
+        used = data.get("requestUsed")
+        limit = data.get("requestLimit")
+        remaining = (
+            max(0, int(limit) - int(used))
+            if isinstance(limit, int) and isinstance(used, int)
+            else None
+        )
+        return ScrapingdogAccountStatus(
+            valid=True,
+            status_code=response.status_code,
+            requests_used=used if isinstance(used, int) else None,
+            request_limit=limit if isinstance(limit, int) else None,
+            remaining_credits=remaining,
+            message="Scrapingdog credentials verified (0 credits consumed).",
+        )
+
+
+async def _cli_check() -> int:
+    settings = get_settings()
+    if not settings.is_scrapingdog_configured:
+        print(
+            json.dumps(
+                {
+                    "configured": False,
+                    "valid": False,
+                    "message": "SCRAPINGDOG_API_KEY is not set in backend/.env.",
+                },
+                indent=2,
+            )
+        )
+        return 1
+
+    async with ScrapingdogClient.from_settings(settings) as client:
+        result = await client.validate_credentials()
+        print(
+            json.dumps(
+                {
+                    "configured": True,
+                    "valid": result.valid,
+                    "status_code": result.status_code,
+                    "requests_used": result.requests_used,
+                    "request_limit": result.request_limit,
+                    "remaining_credits": result.remaining_credits,
+                    "message": result.message,
+                },
+                indent=2,
+            )
+        )
+        return 0 if result.valid else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(_cli_check()))
