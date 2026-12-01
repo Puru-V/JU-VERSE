@@ -821,6 +821,165 @@ def parse_blinkit_product_payload(
     return listing, food
 
 
+_NON_FOOD_HARDWARE_REGEX = re.compile(
+    r"\b(?:mixer|grinder|kettle|toaster|coffee\s+maker|espresso\s+machine|"
+    r"purifier|microwave|oven|induction|air\s+fryer|blender|juicer|refrigerator|"
+    r"fridge|printer|inkjet|laserjet|laptop|notebook|smartphone|mobile\s+phone|"
+    r"iphone|earbuds|headphones|smartwatch|router|monitor|television|cooker|"
+    r"kitchen\s+scale|weighing\s+scale|storage\s+container|jar\s+set|lunch\s+box)\b",
+    re.IGNORECASE,
+)
+
+_GROCERY_BREADCRUMB_REGEX = re.compile(
+    r"\b(?:grocery\s*(?:&|and)\s*gourmet\s*foods?|food\s+products|"
+    r"cereals?\s*(?:&|and)\s*muesli|jams?,?\s*honey\s*(?:&|and)\s*spreads?|"
+    r"nut\s+butters?|snack\s+foods?|diet\s*(?:&|and)\s*nutrition|"
+    r"sports?\s+nutrition|protein\s+supplements?|dairy,?\s*cheese|"
+    r"tea,?\s*coffee\s*(?:&|and)\s*beverages?)\b",
+    re.IGNORECASE,
+)
+
+_FOOD_TITLE_REGEX = re.compile(
+    r"\b(?:peanut\s+butter|almond\s+butter|muesli|granola|rolled\s+oats|"
+    r"corn\s*flakes|whey\s+protein|protein\s+(?:shake|powder|bar|milkshake)|"
+    r"dark\s+chocolate|milk\s+chocolate|cow\s+ghee|desi\s+ghee|"
+    r"extra\s+virgin\s+olive\s+oil|raw\s+honey|instant\s+noodles|macaroni|"
+    r"high\s+protein\s+paneer)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_breadcrumbs_text(html: str) -> str:
+    if not html:
+        return ""
+    soup = BeautifulSoup(html, "lxml")
+    parts: list[str] = []
+    for selector in (
+        "#wayfinding-breadcrumbs_feature_div",
+        '[aria-label="breadcrumb"]',
+        ".a-breadcrumb",
+        'a[href*="/food-products/"]',
+        'a[href*="/grocery"]',
+    ):
+        for el in soup.select(selector):
+            txt = re.sub(r"\s+", " ", el.get_text(" ", strip=True)).strip()
+            if txt:
+                parts.append(txt)
+    return " | ".join(parts)
+
+
+def is_marketplace_food_listing(extracted: ExtractedListing, html: str = "") -> bool:
+    """
+    Detect packaged-food / grocery listings on Amazon India and Flipkart without
+    false-positives on kitchen appliances or electronics.
+    """
+    if _NON_FOOD_HARDWARE_REGEX.search(extracted.title):
+        return False
+
+    breadcrumbs = _extract_breadcrumbs_text(html)
+    if breadcrumbs and _NON_FOOD_HARDWARE_REGEX.search(breadcrumbs):
+        return False
+    if breadcrumbs and _GROCERY_BREADCRUMB_REGEX.search(breadcrumbs):
+        return True
+
+    spec_keys_lower = {k.strip().lower() for k in extracted.specs}
+    food_spec_hits = spec_keys_lower & {
+        "ingredients",
+        "allergen information",
+        "diet type",
+        "fssai",
+        "fssai number",
+        "each serving contains",
+        "protein source",
+    }
+    if len(food_spec_hits) >= 2:
+        return True
+    if len(food_spec_hits) >= 1 and _FOOD_TITLE_REGEX.search(extracted.title):
+        return True
+    if _FOOD_TITLE_REGEX.search(extracted.title) and (
+        "flavour" in spec_keys_lower
+        or "flavor" in spec_keys_lower
+        or "specialty" in spec_keys_lower
+        or "net quantity" in spec_keys_lower
+    ):
+        return True
+    return False
+
+
+def build_food_product_from_marketplace_listing(
+    extracted: ExtractedListing,
+    html: str = "",
+) -> ExtractedFoodProduct:
+    """Convert an Amazon India / Flipkart grocery ExtractedListing into ExtractedFoodProduct."""
+    specs = dict(extracted.specs)
+    raw_pack = (
+        specs.get("Pack Size")
+        or specs.get("Net Quantity")
+        or specs.get("Weight")
+        or specs.get("Item Weight")
+        or specs.get("Package Weight")
+    )
+    pack_size_str: str | None = None
+    if raw_pack:
+        parsed_pack = parse_pack_size(raw_pack)
+        pack_size_str = (
+            format_pack_size(*parsed_pack) if parsed_pack else raw_pack.strip()
+        )
+    if not pack_size_str:
+        parsed_title_pack = parse_pack_size(extracted.title)
+        if parsed_title_pack:
+            pack_size_str = format_pack_size(*parsed_title_pack)
+    if pack_size_str:
+        specs.setdefault("Pack Size", pack_size_str)
+
+    flavour = _extract_flavour(extracted.title, specs)
+    if flavour:
+        specs.setdefault("Flavour", flavour)
+
+    barcode = _extract_barcode({}, specs)
+    batch_number = _extract_batch_number({}, specs)
+
+    html_nutrition = extract_nutrition_section_from_html(html) if html else ""
+    nutrition_blob = "\n".join(
+        part
+        for part in (
+            html_nutrition,
+            "\n".join(f"{k}: {v}" for k, v in specs.items()),
+            "\n".join(extracted.highlights),
+            extracted.title,
+        )
+        if part
+    )
+    profile = extract_nutrition_profile(nutrition_blob, pack_size=pack_size_str)
+    allergen_claims = _extract_allergens(nutrition_blob)
+    nutrition_claims = _extract_nutrition_claims(nutrition_blob)
+    nutrition_source: Literal["product_api", "listing_nutrition_section", "unavailable"] = (
+        "listing_nutrition_section" if profile.nutrients else "unavailable"
+    )
+
+    return ExtractedFoodProduct(
+        marketplace=extracted.marketplace,
+        product_id=extracted.listing_id,
+        pincode="national",
+        canonical_url=extracted.canonical_url,
+        product_name=extracted.title,
+        brand=extracted.brand,
+        price_inr=extracted.price_inr,
+        flavour=flavour,
+        pack_size=pack_size_str,
+        barcode=barcode,
+        batch_number=batch_number,
+        image_url=extracted.image_url,
+        nutrition_source=nutrition_source,
+        nutrition_profile=profile,
+        allergen_claims=allergen_claims,
+        nutrition_claims=nutrition_claims,
+        specs=specs,
+        highlights=list(extracted.highlights),
+        fetched_at=extracted.fetched_at,
+    )
+
+
 def extract_nutrition_section_from_html(html: str) -> str:
     """Extract text from a listing's Nutrition / Nutritional Information section if present."""
     soup = BeautifulSoup(html, "lxml")
@@ -1275,7 +1434,7 @@ class FoodCheckerService:
         food: ExtractedFoodProduct,
     ) -> ExtractedFoodProduct:
         """If the quick-commerce product API omitted nutrition, try the listing's nutrition section."""
-        if food.nutrition_profile.nutrients:
+        if food.nutrition_profile.nutrients or food.marketplace in {"amazon_in", "flipkart"}:
             return food
         try:
             html = await self._scrapingdog.fetch_product_page_html(

@@ -1,8 +1,7 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { ComparePanel } from '@/components/ComparePanel';
-import { CostsPanel } from '@/components/CostsPanel';
 import {
   CommunityNotesPanel,
   CuratedDemoOverviewPanel,
@@ -13,6 +12,10 @@ import {
   ListingOverviewPanel,
   SourcesPanel,
 } from '@/components/StatePanels';
+
+const CostsPanel = lazy(() =>
+  import('@/components/CostsPanel').then((mod) => ({ default: mod.CostsPanel })),
+);
 import type { InvestigationSource } from '@/lib/apiClient';
 import { computeAdjustedCostResult } from '@/lib/costAdjustment';
 import { getCuratedDemoListing } from '@/lib/demoListings';
@@ -310,14 +313,22 @@ export function NavTabs() {
             {isInProgress ? (
               <InvestigationProgressPanel investigation={investigation} />
             ) : adjustedCostView && investigation ? (
-              <CostsPanel
-                adjustedView={adjustedCostView}
-                isUpdating={isRecalculatingCosts}
-                onSelectPreset={(preset) => void selectUsagePreset(preset)}
-                onToggleOwnedAdapter={(owned) =>
-                  setOwnedAdapter(investigation.id, owned)
+              <Suspense
+                fallback={
+                  <div className="jv-box text-[12px] text-[#526071]">
+                    Loading cost breakdown...
+                  </div>
                 }
-              />
+              >
+                <CostsPanel
+                  adjustedView={adjustedCostView}
+                  isUpdating={isRecalculatingCosts}
+                  onSelectPreset={(preset) => void selectUsagePreset(preset)}
+                  onToggleOwnedAdapter={(owned) =>
+                    setOwnedAdapter(investigation.id, owned)
+                  }
+                />
+              </Suspense>
             ) : (
               <EmptyPanel
                 title="Ownership cost estimate"

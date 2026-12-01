@@ -411,7 +411,10 @@ export const useAppStore = create<AppState>((set, get) => {
       );
       const isQuickCommerce =
         parsedUrl.supported && parsedUrl.requiresPincode;
-      const hasLabTab = Boolean(demoListing) || isQuickCommerce;
+      const isCachedFood =
+        cachedInvestigation?.spec_result?.identity?.category === 'packaged_food' ||
+        Boolean(cachedInvestigation?.spec_result?.food_check);
+      const hasLabTab = Boolean(demoListing) || isQuickCommerce || isCachedFood;
       let nextSection: NavSection = currentSection;
       if (demoListing) {
         if (currentSection === 'costs' || currentSection === 'compare') {

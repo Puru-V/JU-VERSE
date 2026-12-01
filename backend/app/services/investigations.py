@@ -30,6 +30,8 @@ from app.services.community_notes import CommunityNotesService
 from app.services.compare import CompareService, record_to_recent_item
 from app.services.food_checker import (
     FoodCheckerService,
+    build_food_product_from_marketplace_listing,
+    is_marketplace_food_listing,
     parse_blinkit_product_payload,
     parse_instamart_product_payload,
 )
@@ -737,6 +739,50 @@ class InvestigationService:
             }
         ]
         listing_snapshot = extracted.to_snapshot()
+
+        # Packaged-food / grocery listings on Amazon India & Flipkart route to FoodChecker
+        # with cost_result=None (no 3-year appliance ownership TCO).
+        if (
+            self._food_checker is not None or self._specpolice is not None
+        ) and is_marketplace_food_listing(extracted, html):
+            await self._store.mark_verifying_specs(
+                investigation_id,
+                listing_snapshot=listing_snapshot,
+                sources=sources,
+            )
+            food_product = build_food_product_from_marketplace_listing(extracted, html)
+            checker = self._food_checker or FoodCheckerService(
+                scrapingdog_client=self._scrapingdog,
+                discovery_service=(
+                    getattr(self._specpolice, "_discovery", None)
+                    if self._specpolice is not None
+                    else None
+                ),
+                llm_adapter=(
+                    getattr(self._specpolice, "_llm", None)
+                    if self._specpolice is not None
+                    else None
+                ),
+                cache_store=self._cache_store,
+            )
+            spec_result_obj, extra_sources = await checker.verify_food_product(
+                food_product,
+                force_refresh=force_refresh,
+            )
+            spec_result_dict = spec_result_obj.model_dump(mode="json")
+            if spec_result_dict.get("identity"):
+                spec_result_dict["identity"]["regional_variant"] = "India"
+            sources.extend(extra_sources)
+
+            await self._store.mark_completed(
+                investigation_id,
+                listing_snapshot=listing_snapshot,
+                sources=sources,
+                ttl_hours=self._ttl_hours,
+                spec_result=spec_result_dict,
+                cost_result=None,
+            )
+            return
 
         # Stage 2: Phase 3A SpecPolice verification (if enabled on service)
         spec_result_obj = None

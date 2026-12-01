@@ -101,15 +101,17 @@ npm run build
 
 ## Short Demo Walkthrough
 
-1. **Investigate a product:** Open any supported Amazon India (`amazon.in/dp/...`), Flipkart (`flipkart.com/.../p/...`), Swiggy Instamart, or Blinkit product page and click **Check** in the Parakh360 side panel.
-   - Re-investigating the same product within 24 hours reuses the saved database result instantly with zero Scrapingdog credits.
-2. **Review SpecPolice (`Specs` tab):** Inspect claim-by-claim verification (`Matched`, `Contradiction`, `Ambiguous`, `Unverified`) backed by official manufacturer links, internal listing contradictions, and hidden limitations (e.g., missing power adapter or manual duplex).
-3. **Explore AfterBuy (`Costs` tab):** Switch between **Light**, **Moderate**, and **Heavy** usage presets to recalculate 1-, 3-, and 5-year Indian ownership costs instantly (0 extra API calls) with transparent assumptions.
-4. **Compare products (`Compare` tab):**
-   - Investigate 2–3 products in the **same category** (e.g., two laptops or two printers).
-   - Select the first product — Compare locks to that category (e.g., `Comparing laptops.`) and filters the list to eligible matches. Click **Clear** to switch categories.
-   - Review the **Takeaway**, upfront vs. estimated 3-year ownership cost cards, and category-prioritized **Key specs** (CPU/RAM/Storage for laptops; Ink Type/Cost per Page/Duplex for printers).
-   - Expand **More details** to view 5-year totals, monthly estimates, verification counts, the full spec table, and source links.
+1. **Check a product:** Open any supported Amazon India (`amazon.in/dp/...`), Flipkart (`flipkart.com/.../p/...`), Swiggy Instamart, or Blinkit product page and click **Check** in the Parakh360 side panel.
+   - Re-checking the same product within 24 hours reuses the saved database result instantly with zero Scrapingdog credits.
+   - On Instamart and Blinkit, Parakh360 silently detects your active delivery location/PIN from the page (with an inline manual PIN override if needed).
+2. **Review Overview (`Overview` tab):** Inspect the verdict summary, 3-tier **Buyer Risk Alert** (when verified discrepancies or corroborated scam/counterfeit reports exist), and inline **Manufacturer Evidence / Pack & Nutrition Profile** with 2–3 line expandable summaries and official source links.
+3. **Explore Ownership Costs or Lab Reports (`Costs` / `Lab` tab):**
+   - **Electronics & Appliances (`Costs` tab):** Switch between **Light**, **Moderate**, and **Heavy** usage presets to recalculate 1-, 3-, and 5-year Indian ownership costs instantly (0 extra API calls), plus a personal adapter toggle when chargers are sold separately.
+   - **Packaged Food (`Lab` tab):** Inspect independent blind-tested **Trustified** lab reports (batch status, laboratory, report date, and tested parameters) strictly separated from manufacturer label verification.
+4. **Check Buyer Sentiment (`Community` tab):** Browse public **Reddit and X** buyer discussions, positives, watch-outs, and cited post links.
+5. **Compare Products (`Compare` tab):**
+   - Select 2–3 checked products in the **same category** (strictly isolating tech/appliances from packaged food).
+   - Review the **Takeaway**, upfront vs. 3-year ownership cost cards (or nutrition, pack size & lab status for packaged food), category-prioritized **Key specs**, and expandable full details.
 
 ---
 

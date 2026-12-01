@@ -1023,3 +1023,52 @@ async def test_instamart_stores_url_resolves_spin_id_on_404() -> None:
         assert search_calls[0].get("query") == "Kellogg's Muesli 0% Added Sugar, High Protein"
     finally:
         await service.aclose()
+
+
+def test_amazon_grocery_breadcrumb_detected_as_food_while_appliances_excluded() -> None:
+    from app.services.food_checker import (
+        build_food_product_from_marketplace_listing,
+        is_marketplace_food_listing,
+    )
+    from app.services.listing_parser import parse_amazon_in_html
+
+    grocery_html = """
+    <html><body>
+      <div id="wayfinding-breadcrumbs_feature_div">
+        Grocery &amp; Gourmet Foods › Jams, Honey &amp; Spreads › Nut Butters › Peanut Butter
+      </div>
+      <span id="productTitle">Pintola All Natural Extra Crunchy Peanut Butter, 350g (30g Protein)</span>
+      <a id="bylineInfo">Visit the Pintola Store</a>
+      <span class="a-price"><span class="a-offscreen">₹199</span></span>
+      <table id="productDetails_techSpec_section_1">
+        <tr><th>Brand</th><td>Pintola</td></tr>
+        <tr><th>Diet Type</th><td>Vegetarian</td></tr>
+        <tr><th>Ingredients</th><td>100% Roasted Peanuts</td></tr>
+      </table>
+    </body></html>
+    """
+    grocery_listing = parse_amazon_in_html(
+        grocery_html,
+        canonical_url="https://www.amazon.in/dp/B07DM669SB",
+        listing_id="B07DM669SB",
+    )
+    assert is_marketplace_food_listing(grocery_listing, grocery_html) is True
+    food_obj = build_food_product_from_marketplace_listing(grocery_listing, grocery_html)
+    assert food_obj.pack_size == "350 g"
+    assert food_obj.brand == "Pintola"
+
+    appliance_html = """
+    <html><body>
+      <div id="wayfinding-breadcrumbs_feature_div">
+        Home &amp; Kitchen › Kitchen &amp; Home Appliances › Mixer Grinders
+      </div>
+      <span id="productTitle">Philips HL7756/00 750W Mixer Grinder for Peanut Butter &amp; Chutney</span>
+      <span class="a-price"><span class="a-offscreen">₹3,799</span></span>
+    </body></html>
+    """
+    appliance_listing = parse_amazon_in_html(
+        appliance_html,
+        canonical_url="https://www.amazon.in/dp/B07575N9H4",
+        listing_id="B07575N9H4",
+    )
+    assert is_marketplace_food_listing(appliance_listing, appliance_html) is False
