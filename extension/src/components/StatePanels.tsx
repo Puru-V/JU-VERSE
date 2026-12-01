@@ -29,6 +29,7 @@ import type {
   SpecPoliceResult,
 } from '@/lib/apiClient';
 import type { AdjustedCostView } from '@/lib/costAdjustment';
+import type { CuratedDemoListing } from '@/lib/demoListings';
 import { formatInrCurrency, formatShortTime } from '@/lib/formatters';
 import { selectOverviewFinding } from '@/lib/overviewFinding';
 
@@ -325,7 +326,13 @@ function BuyerAlertBanner({
   );
 }
 
-function CommunityNotesCard({ notes }: { notes: CommunityNotes }) {
+function CommunityNotesCard({
+  notes,
+  curatedLabel,
+}: {
+  notes: CommunityNotes;
+  curatedLabel?: string;
+}) {
   return (
     <div className="jv-box space-y-2.5 text-[13px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -335,10 +342,12 @@ function CommunityNotesCard({ notes }: { notes: CommunityNotes }) {
             className="h-3.5 w-3.5 shrink-0 text-[#E86F12]"
           />
           <span className="font-semibold text-[#0D2B4E] truncate">
-            Community notes
+            {curatedLabel ?? 'Community notes'}
           </span>
         </div>
-        <Badge variant="warning">Community opinions · Unverified</Badge>
+        <Badge variant="warning">
+          {curatedLabel ?? 'Community opinions · Unverified'}
+        </Badge>
       </div>
 
       <ExpandableText
@@ -424,10 +433,21 @@ function CommunityNotesCard({ notes }: { notes: CommunityNotes }) {
 export function CommunityNotesPanel({
   notes,
   hasInvestigation,
+  curatedDemo,
 }: {
   notes: CommunityNotes | null;
   hasInvestigation: boolean;
+  curatedDemo?: CuratedDemoListing | null;
 }) {
+  if (curatedDemo) {
+    return (
+      <CommunityNotesCard
+        notes={curatedDemo.communityNotes}
+        curatedLabel={curatedDemo.communityLabel}
+      />
+    );
+  }
+
   if (!hasInvestigation) {
     return (
       <EmptyPanel
@@ -447,6 +467,94 @@ export function CommunityNotesPanel({
   }
 
   return <CommunityNotesCard notes={notes} />;
+}
+
+export function CuratedDemoOverviewPanel({
+  demo,
+  onOpenLabReport,
+  onOpenCommunity,
+}: {
+  demo: CuratedDemoListing;
+  onOpenLabReport?: () => void;
+  onOpenCommunity?: () => void;
+}) {
+  const isFail = demo.labEvidence.verdict === 'fail';
+  return (
+    <div className="space-y-2.5">
+      <div className="jv-tiles">
+        <div className="jv-tile border border-[#DFE4EC] bg-white flex flex-col justify-between">
+          <div>
+            <span className="jv-meta font-semibold text-[#E86F12]">
+              Pack snapshot
+            </span>
+            <h2 className="jv-finding-title mt-2.5 mb-1.5 text-[#111827]">
+              {demo.brand} · {demo.packSize}
+            </h2>
+            <p className="text-[12px] leading-snug text-[#526071] line-clamp-3">
+              {demo.packHighlights}
+            </p>
+          </div>
+          {onOpenCommunity && (
+            <button
+              type="button"
+              onClick={onOpenCommunity}
+              className="mt-2 self-start py-0.5 text-[12px] font-semibold text-[#0D2B4E] underline underline-offset-3 hover:text-[#E86F12]"
+            >
+              Community discussion
+            </button>
+          )}
+        </div>
+
+        {/* Curated Lab Result Tile */}
+        <div
+          onClick={onOpenLabReport}
+          className="jv-tile bg-[#131A24] flex flex-col justify-between cursor-pointer transition-colors hover:bg-[#1C2634]"
+        >
+          <div>
+            <div className="flex items-center gap-1.5">
+              <img
+                src="/trustified-logo.svg"
+                alt=""
+                aria-hidden="true"
+                className="h-4 w-4 rounded shrink-0"
+              />
+              <span className="jv-meta text-[#A9B6C7]">Lab result</span>
+            </div>
+            <strong
+              className={`jv-hero-figure mt-2 block ${
+                isFail ? 'text-[#FCA5A5]' : 'text-[#86EFAC]'
+              }`}
+            >
+              {isFail ? 'Report FAIL' : 'Report PASS'}
+            </strong>
+            <p className="mt-1.5 text-[12px] leading-snug text-white">
+              {demo.labHeadline}
+            </p>
+            <p className="mt-1 text-[11px] leading-snug text-[#A9B6C7]">
+              {demo.labLabel}
+            </p>
+          </div>
+          {onOpenLabReport && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenLabReport();
+              }}
+              className="mt-2 self-start py-0.5 text-[12px] font-semibold text-[#F59B4C] underline underline-offset-3 hover:text-white"
+            >
+              View lab report
+            </button>
+          )}
+        </div>
+      </div>
+
+      <CommunityNotesCard
+        notes={demo.communityNotes}
+        curatedLabel={demo.communityLabel}
+      />
+    </div>
+  );
 }
 
 export function ErrorPanel({
@@ -565,15 +673,19 @@ export function InvestigationProgressPanel({
 export function ListingOverviewPanel({
   investigation,
   adjustedCostView,
+  curatedDemo,
   onOpenSpecs,
   onOpenCosts,
   onOpenLabReport,
+  onOpenCommunity,
 }: {
   investigation: InvestigationResponse;
   adjustedCostView: AdjustedCostView | null;
+  curatedDemo?: CuratedDemoListing | null;
   onOpenSpecs?: () => void;
   onOpenCosts?: () => void;
   onOpenLabReport?: () => void;
+  onOpenCommunity?: () => void;
 }) {
   const listing = investigation.listing;
   if (!listing) {
@@ -587,8 +699,11 @@ export function ListingOverviewPanel({
 
   const sp = investigation.spec_result;
   const food = sp?.food_check ?? null;
-  const lab = sp?.lab_evidence ?? null;
-  const isFood = Boolean(food) || sp?.identity?.category === 'packaged_food';
+  const lab = curatedDemo ? curatedDemo.labEvidence : sp?.lab_evidence ?? null;
+  const isFood =
+    Boolean(curatedDemo) ||
+    Boolean(food) ||
+    sp?.identity?.category === 'packaged_food';
   const category = sp?.identity?.category ?? (isFood ? 'packaged_food' : 'other');
   const specEntries = Object.entries(listing.specs).slice(0, 8);
 
@@ -601,7 +716,7 @@ export function ListingOverviewPanel({
       (c) => c.status === 'Mismatch found',
     ).length;
     const hasOfficialLabelVerdict = Boolean(
-      food && food.verdict !== 'Unable to verify',
+      !curatedDemo && food && food.verdict !== 'Unable to verify',
     );
 
     // Extract real highlight from listing/food/lab data when official label wasn't accessible
@@ -611,7 +726,10 @@ export function ListingOverviewPanel({
     const primaryClaim =
       food?.nutrition_claims?.[0] ??
       (titleHighlightMatch ? titleHighlightMatch[1] : null);
-    const brandFlavour = [food?.brand ?? listing.brand, food?.flavour]
+    const brandFlavour = [
+      food?.brand ?? listing.brand ?? curatedDemo?.brand,
+      food?.flavour,
+    ]
       .filter(Boolean)
       .join(' · ');
 
@@ -619,13 +737,18 @@ export function ListingOverviewPanel({
     const tile2Headline = hasOfficialLabelVerdict
       ? food!.verdict
       : primaryClaim ??
-        (brandFlavour || food?.pack_size || listing.brand || 'Pack profile');
+        (curatedDemo
+          ? `${curatedDemo.brand} · ${curatedDemo.packSize}`
+          : brandFlavour || food?.pack_size || listing.brand || 'Pack profile');
     const snapshotBits = [
       brandFlavour || null,
-      food?.pack_size ? `Pack ${food.pack_size}` : null,
+      food?.pack_size ?? curatedDemo?.packSize
+        ? `Pack ${food?.pack_size ?? curatedDemo?.packSize}`
+        : null,
       food?.allergen_claims?.length
         ? `Allergens: ${food.allergen_claims.slice(0, 2).join(', ')}`
         : null,
+      curatedDemo?.packHighlights ?? null,
       lab?.macro_highlights?.[0] ?? null,
       food?.nutrition_claims && food.nutrition_claims.length > 1
         ? food.nutrition_claims.slice(1, 3).join(' · ')
@@ -638,7 +761,7 @@ export function ListingOverviewPanel({
         : listing.highlights[0] ?? 'Listing pack and nutrition details extracted.';
     const tile2Action = hasOfficialLabelVerdict ? 'Inspect label' : 'Pack details';
 
-    // Tile 3 (Parakh Navy): verified claims if official label matched, otherwise real lab/nutrition/pack metric
+    // Tile 3 (Parakh Navy): verified claims if official label matched, otherwise real lab/nutrition/pack/community highlight
     const labPassedCount = (lab?.test_summary ?? []).filter(
       (t) => t.status === 'pass',
     ).length;
@@ -656,7 +779,13 @@ export function ListingOverviewPanel({
     let tile3Action = 'Review claims';
     let tile3Click = onOpenSpecs;
 
-    if (
+    if (curatedDemo) {
+      tile3Meta = 'Pack size';
+      tile3Hero = food?.pack_size ?? curatedDemo.packSize;
+      tile3Subline = curatedDemo.labMetaSummary;
+      tile3Action = onOpenCommunity ? 'Community discussion' : 'Pack details';
+      tile3Click = onOpenCommunity ?? onOpenSpecs;
+    } else if (
       mismatchNutrients > 0 ||
       matchedNutrients > 0 ||
       food?.verdict === 'Mismatch found'
@@ -786,7 +915,7 @@ export function ListingOverviewPanel({
             )}
           </div>
 
-          {/* Tile 4 (Secondary): Independent Lab Report (Midnight Ink #131A24) */}
+          {/* Tile 4: Lab Result (Midnight Ink #131A24 — replaces 3-year estimate on food pages) */}
           <div
             onClick={onOpenLabReport}
             className="jv-tile bg-[#131A24] flex flex-col justify-between cursor-pointer transition-colors hover:bg-[#1C2634]"
@@ -801,22 +930,39 @@ export function ListingOverviewPanel({
                     className="h-4 w-4 rounded shrink-0"
                   />
                 )}
-                <span className="jv-meta text-[#A9B6C7]">Lab report</span>
+                <span className="jv-meta text-[#A9B6C7]">
+                  {curatedDemo ? 'Lab result' : 'Lab report'}
+                </span>
               </div>
-              <strong className="jv-hero-figure mt-2 block text-white">
+              <strong
+                className={`jv-hero-figure mt-2 block ${
+                  lab?.verdict === 'fail'
+                    ? 'text-[#FCA5A5]'
+                    : lab?.verdict === 'pass'
+                      ? 'text-[#86EFAC]'
+                      : 'text-white'
+                }`}
+              >
                 {lab
                   ? lab.verdict !== 'unknown'
                     ? `Report ${lab.verdict.toUpperCase()}`
                     : 'Report found'
                   : 'None found'}
               </strong>
-              <p className="mt-1.5 text-[12px] leading-snug text-[#B8C4D4]">
-                {lab
-                  ? lab.batch_match_status === 'matched'
-                    ? `Batch ${lab.tested_batch ?? ''} matched`
-                    : 'Historical context · Batch unknown'
-                  : 'No linked Trustified report'}
+              <p className="mt-1.5 text-[12px] leading-snug text-[#CBDCEB]">
+                {curatedDemo
+                  ? curatedDemo.labHeadline
+                  : lab
+                    ? lab.batch_match_status === 'matched'
+                      ? `Batch ${lab.tested_batch ?? ''} matched`
+                      : 'Historical context · Batch unknown'
+                    : 'No linked Trustified report'}
               </p>
+              {curatedDemo && (
+                <p className="mt-0.5 text-[10.5px] text-[#94A3B8]">
+                  {curatedDemo.labLabel}
+                </p>
+              )}
             </div>
             {onOpenLabReport && (
               <button
@@ -833,14 +979,42 @@ export function ListingOverviewPanel({
           </div>
         </div>
 
-        {sp && (
-          <div id="parakh-evidence-section" className="scroll-mt-2">
-            <SpecPolicePanel
-              specResult={sp}
-              onOpenLabReport={onOpenLabReport}
-              embedded={true}
-            />
+        {curatedDemo && !food ? (
+          <div id="parakh-evidence-section" className="jv-box space-y-2 text-[12px] scroll-mt-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="jv-meta font-semibold text-[#0D2B4E]">
+                Pack &amp; nutrition profile
+              </span>
+              <Badge variant="secondary">Packaged food</Badge>
+            </div>
+            <dl className="divide-y divide-[#E6EBF2] rounded-[8px] border border-[#DFE4EC] bg-[#F6F7F9] px-3 py-1">
+              {[
+                ['Brand', listing.brand ?? curatedDemo.brand],
+                ['Pack size', curatedDemo.packSize],
+                ['Highlights', curatedDemo.packHighlights],
+              ].map(([label, val]) => (
+                <div
+                  key={label}
+                  className="flex items-baseline justify-between gap-3 py-1.5"
+                >
+                  <dt className="text-[#526071] shrink-0">{label}</dt>
+                  <dd className="text-right break-words font-medium text-[#111827]">
+                    {val}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
+        ) : (
+          sp && (
+            <div id="parakh-evidence-section" className="scroll-mt-2">
+              <SpecPolicePanel
+                specResult={sp}
+                onOpenLabReport={onOpenLabReport}
+                embedded={true}
+              />
+            </div>
+          )
         )}
 
         {specEntries.length > 0 && (
@@ -1639,11 +1813,15 @@ export function SpecPolicePanel({
 export function LabReportPanel({
   labEvidence,
   hasInvestigation,
+  curatedDemo,
 }: {
   labEvidence: LabEvidence | null;
   hasInvestigation: boolean;
+  curatedDemo?: CuratedDemoListing | null;
 }) {
-  if (!hasInvestigation) {
+  const activeEvidence = curatedDemo ? curatedDemo.labEvidence : labEvidence;
+
+  if (!curatedDemo && !hasInvestigation) {
     return (
       <EmptyPanel
         title="Independent lab reports"
@@ -1652,7 +1830,7 @@ export function LabReportPanel({
     );
   }
 
-  if (!labEvidence) {
+  if (!activeEvidence) {
     return (
       <EmptyPanel
         title="No independent lab report found"
@@ -1661,13 +1839,15 @@ export function LabReportPanel({
     );
   }
 
-  const testSummary = labEvidence.test_summary ?? [];
-  const macroHighlights = labEvidence.macro_highlights ?? [];
+  const testSummary = activeEvidence.test_summary ?? [];
+  const macroHighlights = activeEvidence.macro_highlights ?? [];
+  const isFail = activeEvidence.verdict === 'fail';
+  const dateLabel = curatedDemo?.listingId === 'B07DM669SB' ? 'Published' : 'Tested';
 
   return (
     <div className="space-y-2.5 text-[13px]">
       <div className="rounded-[11px] border border-[#0D2B4E] bg-[#0D2B4E] p-4 space-y-3 text-white">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/trustified-logo.svg"
@@ -1676,43 +1856,63 @@ export function LabReportPanel({
             />
             <div className="min-w-0">
               <h2 className="font-bold text-white leading-tight">
-                {labEvidence.source_name} Lab Report
+                {activeEvidence.source_name} Lab Report
               </h2>
               <p className="truncate text-[11px] text-[#B4CBE3]">
-                {[labEvidence.brand, labEvidence.product_name]
+                {[activeEvidence.brand, activeEvidence.product_name]
                   .filter(Boolean)
                   .join(' · ') || 'Independent blind lab test'}
               </p>
             </div>
           </div>
-          {labEvidence.verdict !== 'unknown' && (
+          {activeEvidence.verdict !== 'unknown' && (
             <Badge
-              variant={
-                labEvidence.verdict === 'fail' ? 'destructive' : 'default'
-              }
+              variant={isFail ? 'destructive' : 'success'}
             >
-              Report {labEvidence.verdict.toUpperCase()}
+              Report {activeEvidence.verdict.toUpperCase()}
             </Badge>
           )}
         </div>
+
+        {curatedDemo && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="warning">{curatedDemo.labLabel}</Badge>
+          </div>
+        )}
 
         <div className="rounded-[8px] border border-white/15 bg-[#131A24]/60 px-3 py-2.5 space-y-1">
           <div className="flex items-center gap-1.5 text-[12px] font-semibold text-white">
             <FlaskConical
               aria-hidden="true"
-              className="h-3.5 w-3.5 text-[#FDBA74] shrink-0"
+              className={`h-3.5 w-3.5 shrink-0 ${
+                isFail ? 'text-[#FCA5A5]' : 'text-[#FDBA74]'
+              }`}
             />
             <span>
-              {labEvidence.batch_match_status === 'matched'
-                ? 'Tested batch matches listing'
-                : labEvidence.batch_match_status === 'mismatch'
-                  ? 'Historical context · Different batch'
-                  : 'Historical context · Batch match unknown'}
+              {curatedDemo
+                ? curatedDemo.labHeadline
+                : activeEvidence.batch_match_status === 'matched'
+                  ? 'Tested batch matches listing'
+                  : activeEvidence.batch_match_status === 'mismatch'
+                    ? 'Historical context · Different batch'
+                    : 'Historical context · Batch match unknown'}
             </span>
           </div>
-          <p className="text-[12px] leading-snug text-[#CBDCEB]">
-            {labEvidence.context_note}
-          </p>
+          {curatedDemo ? (
+            <>
+              <p className="text-[12px] font-medium text-white/95">
+                {curatedDemo.labMetaSummary}
+              </p>
+              <p className="text-[11px] leading-snug text-[#CBDCEB]">
+                Presentation data only — does not verify the batch on this
+                listing or affect risk scores.
+              </p>
+            </>
+          ) : (
+            <p className="text-[12px] leading-snug text-[#CBDCEB]">
+              {activeEvidence.context_note}
+            </p>
+          )}
         </div>
       </div>
 
@@ -1720,14 +1920,17 @@ export function LabReportPanel({
         <h3 className="jv-meta">Tested sample details</h3>
         <dl className="divide-y divide-[#E6EBF2]">
           {[
-            ['Laboratory', labEvidence.lab_name ?? 'Unavailable'],
-            ['Tested batch', labEvidence.tested_batch ?? 'Unavailable'],
-            ['Report date', labEvidence.report_date ?? 'Unavailable'],
-            ...(labEvidence.mfg_date
-              ? [['Mfg. date', labEvidence.mfg_date]]
+            ['Laboratory', activeEvidence.lab_name ?? 'Unavailable'],
+            ['Tested batch', activeEvidence.tested_batch ?? 'Unavailable'],
+            [
+              curatedDemo ? dateLabel : 'Report date',
+              activeEvidence.report_date ?? 'Unavailable',
+            ],
+            ...(activeEvidence.mfg_date
+              ? [['Mfg. date', activeEvidence.mfg_date]]
               : []),
-            ...(labEvidence.exp_date
-              ? [['Exp. date', labEvidence.exp_date]]
+            ...(activeEvidence.exp_date
+              ? [['Exp. date', activeEvidence.exp_date]]
               : []),
           ].map(([k, v]) => (
             <div key={k} className="flex items-baseline justify-between gap-3 py-2">
@@ -1792,13 +1995,13 @@ export function LabReportPanel({
       )}
 
       <a
-        href={labEvidence.source_url}
+        href={activeEvidence.source_url}
         target="_blank"
         rel="noopener noreferrer"
         className="flex items-center justify-center gap-1.5 rounded-[7px] bg-[#E86F12] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[#CF5E0A] transition-colors"
       >
         <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-        Open full {labEvidence.source_name} report
+        Open full {activeEvidence.source_name} report
       </a>
     </div>
   );

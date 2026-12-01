@@ -31,6 +31,7 @@ import {
   pickInitialSameCategoryPair,
   type CompareDomainMode,
 } from '@/lib/compareUtils';
+import { getCuratedDemoListing } from '@/lib/demoListings';
 import {
   isValidPincode,
   parseProductUrl,
@@ -121,6 +122,7 @@ function getDomainModeForContext(
   investigation: InvestigationResponse | null,
 ): CompareDomainMode {
   if (
+    getCuratedDemoListing(parsedUrl, investigation?.listing_id) !== null ||
     (parsedUrl.supported &&
       (parsedUrl.marketplace === 'instamart' ||
         parsedUrl.marketplace === 'blinkit')) ||
@@ -351,11 +353,23 @@ export const useAppStore = create<AppState>((set, get) => {
         currentState.parsedUrl.supported
           ? mergedCache[currentKey] ?? null
           : currentState.investigation;
+      const isCuratedDemo =
+        getCuratedDemoListing(
+          currentState.parsedUrl,
+          restoredInvestigation?.listing_id,
+        ) !== null;
+      const nextActiveSection: NavSection =
+        isCuratedDemo &&
+        (currentState.activeSection === 'costs' ||
+          currentState.activeSection === 'compare')
+          ? 'lab'
+          : currentState.activeSection;
       set({
         backendUrl: savedUrl,
         deliveryPincode: savedPincode,
         investigationCache: mergedCache,
         investigation: restoredInvestigation,
+        activeSection: nextActiveSection,
       });
       if (
         restoredInvestigation &&
@@ -388,26 +402,38 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       invalidateInvestigationRequests();
       const currentSection = prevState.activeSection;
+      const cachedInvestigation = parsedUrl.supported
+        ? prevState.investigationCache[nextKey] ?? null
+        : null;
+      const demoListing = getCuratedDemoListing(
+        parsedUrl,
+        cachedInvestigation?.listing_id,
+      );
       const isQuickCommerce =
         parsedUrl.supported && parsedUrl.requiresPincode;
-      const nextSection: NavSection =
-        (isQuickCommerce && currentSection === 'costs') ||
-        (!isQuickCommerce && currentSection === 'lab')
-          ? 'overview'
-          : currentSection;
+      const hasLabTab = Boolean(demoListing) || isQuickCommerce;
+      let nextSection: NavSection = currentSection;
+      if (demoListing) {
+        if (currentSection === 'costs' || currentSection === 'compare') {
+          nextSection = 'lab';
+        }
+      } else if (
+        (hasLabTab && currentSection === 'costs') ||
+        (!hasLabTab && currentSection === 'lab')
+      ) {
+        nextSection = 'overview';
+      }
       const prevDomain = getDomainModeForContext(
         prevState.parsedUrl,
         prevState.investigation,
       );
-      const nextDomain = getDomainModeForContext(parsedUrl, null);
+      const nextDomain = getDomainModeForContext(parsedUrl, cachedInvestigation);
       const domainChanged =
         prevDomain !== 'all' && nextDomain !== 'all' && prevDomain !== nextDomain;
-      if (domainChanged) {
+      const shouldClearCompare = domainChanged || Boolean(demoListing);
+      if (shouldClearCompare) {
         invalidateCompareRequests();
       }
-      const cachedInvestigation = parsedUrl.supported
-        ? prevState.investigationCache[nextKey] ?? null
-        : null;
       const isNextSubmitting = Boolean(
         parsedUrl.supported && prevState.submittingByKey[nextKey],
       );
@@ -422,7 +448,7 @@ export const useAppStore = create<AppState>((set, get) => {
         isSubmitting: isNextSubmitting,
         isRecalculatingCosts: false,
         investigationError: null,
-        ...(domainChanged
+        ...(shouldClearCompare
           ? {
               selectedCompareIds: [],
               compareResult: null,
@@ -443,7 +469,14 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setActiveSection: (section: NavSection) => {
-      const normalized: NavSection = section === 'specs' ? 'overview' : section;
+      const state = get();
+      const isCuratedDemo =
+        getCuratedDemoListing(state.parsedUrl, state.investigation?.listing_id) !==
+        null;
+      let normalized: NavSection = section === 'specs' ? 'overview' : section;
+      if (isCuratedDemo && (normalized === 'costs' || normalized === 'compare')) {
+        normalized = 'lab';
+      }
       set({ activeSection: normalized });
       if (normalized === 'compare') {
         void get().loadRecentInvestigations();

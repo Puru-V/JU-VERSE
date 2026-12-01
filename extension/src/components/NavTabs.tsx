@@ -1,9 +1,11 @@
+import { useEffect } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { ComparePanel } from '@/components/ComparePanel';
 import { CostsPanel } from '@/components/CostsPanel';
 import {
   CommunityNotesPanel,
+  CuratedDemoOverviewPanel,
   EmptyPanel,
   ErrorPanel,
   InvestigationProgressPanel,
@@ -11,7 +13,9 @@ import {
   ListingOverviewPanel,
   SourcesPanel,
 } from '@/components/StatePanels';
+import type { InvestigationSource } from '@/lib/apiClient';
 import { computeAdjustedCostResult } from '@/lib/costAdjustment';
+import { getCuratedDemoListing } from '@/lib/demoListings';
 import { formatInrCurrency } from '@/lib/formatters';
 import { isValidPincode } from '@/lib/urlParser';
 import { useAppStore, type NavSection } from '@/store/useAppStore';
@@ -49,23 +53,53 @@ export function NavTabs() {
     investigation?.status === 'verifying_specs' ||
     investigation?.status === 'estimating_costs';
 
+  const curatedDemo = getCuratedDemoListing(
+    parsedUrl,
+    investigation?.listing_id,
+  );
+
   const isFoodMode =
+    Boolean(curatedDemo) ||
     (parsedUrl.supported &&
       (parsedUrl.marketplace === 'instamart' ||
         parsedUrl.marketplace === 'blinkit')) ||
     investigation?.spec_result?.identity?.category === 'packaged_food' ||
     Boolean(investigation?.spec_result?.food_check);
 
-  const hasLabReport = Boolean(investigation?.spec_result?.lab_evidence);
-  const hasCommunityNotes = Boolean(investigation?.spec_result?.community_notes);
+  const hideCompare = Boolean(curatedDemo);
+  const hasLabReport =
+    Boolean(curatedDemo) || Boolean(investigation?.spec_result?.lab_evidence);
+  const labDotFail = curatedDemo?.labEvidence.verdict === 'fail';
+  const hasCommunityNotes =
+    Boolean(curatedDemo) || Boolean(investigation?.spec_result?.community_notes);
+
+  useEffect(() => {
+    if (
+      curatedDemo &&
+      (activeSection === 'costs' || activeSection === 'compare')
+    ) {
+      setActiveSection('lab');
+    }
+  }, [curatedDemo, activeSection, setActiveSection]);
+
+  const effectiveTabValue: NavSection =
+    curatedDemo && (activeSection === 'costs' || activeSection === 'compare')
+      ? 'lab'
+      : activeSection === 'specs'
+        ? 'overview'
+        : activeSection;
 
   const excludeAdapter = Boolean(
-    investigation?.id && ownedAdapterByInvestigationId[investigation.id],
+    !curatedDemo &&
+      investigation?.id &&
+      ownedAdapterByInvestigationId[investigation.id],
   );
-  const adjustedCostView = computeAdjustedCostResult(
-    investigation?.cost_result ?? null,
-    excludeAdapter,
-  );
+  const adjustedCostView = curatedDemo
+    ? null
+    : computeAdjustedCostResult(
+        investigation?.cost_result ?? null,
+        excludeAdapter,
+      );
 
   const needsLocation = parsedUrl.supported && parsedUrl.requiresPincode;
   const locationReady =
@@ -84,25 +118,53 @@ export function NavTabs() {
         }
       : null;
 
-  const footerMeta = adjustedCostView?.isAdjusted
-    ? 'Personal estimate'
-    : investigation?.status === 'completed'
-      ? investigation.reused
-        ? 'Saved report'
-        : 'Live report'
-      : isInProgress
-        ? 'Checking listing'
-        : backendState === 'offline'
-          ? 'Backend offline'
-          : parsedUrl.supported
-            ? 'Ready to check'
-            : 'Open a product page';
+  const footerMeta = curatedDemo
+    ? investigation?.reused
+      ? 'Saved report · Curated lab data'
+      : 'Curated lab report ready'
+    : adjustedCostView?.isAdjusted
+      ? 'Personal estimate'
+      : investigation?.status === 'completed'
+        ? investigation.reused
+          ? 'Saved report'
+          : 'Live report'
+        : isInProgress
+          ? 'Checking listing'
+          : backendState === 'offline'
+            ? 'Backend offline'
+            : parsedUrl.supported
+              ? 'Ready to check'
+              : 'Open a product page';
 
   const showFooterCheck =
+    !curatedDemo &&
     activeSection !== 'compare' &&
     parsedUrl.supported &&
     !investigation &&
     !isInProgress;
+
+  const mergedSources: InvestigationSource[] = (() => {
+    const base = investigation?.sources ?? [];
+    if (!curatedDemo) return base;
+    const curatedSources: InvestigationSource[] = [
+      {
+        title: `${curatedDemo.labLabel} — Trustified (${curatedDemo.labEvidence.tested_batch ?? ''})`,
+        url: curatedDemo.labEvidence.source_url,
+        source_type: 'other',
+        marketplace: null,
+        fetched_at: curatedDemo.communityNotes.retrieved_at,
+      },
+      ...curatedDemo.communityNotes.sources.map((src) => ({
+        title: `${curatedDemo.communityLabel} — ${src.title}`,
+        url: src.url,
+        source_type: 'other' as const,
+        marketplace: null,
+        fetched_at: curatedDemo.communityNotes.retrieved_at,
+      })),
+    ];
+    const seen = new Set(curatedSources.map((s) => s.url));
+    return [...curatedSources, ...base.filter((s) => !seen.has(s.url))];
+  })();
 
   const scrollToEvidence = () => {
     const target = document.getElementById('parakh-evidence-section');
@@ -113,7 +175,7 @@ export function NavTabs() {
 
   return (
     <Tabs
-      value={activeSection === 'specs' ? 'overview' : activeSection}
+      value={effectiveTabValue}
       onValueChange={(value) => setActiveSection(value as NavSection)}
       className="flex flex-1 flex-col min-h-0"
     >
@@ -125,7 +187,9 @@ export function NavTabs() {
             {hasLabReport && (
               <span
                 aria-hidden="true"
-                className="inline-block h-1.5 w-1.5 rounded-full bg-[#0F6B43]"
+                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  labDotFail ? 'bg-[#DC2626]' : 'bg-[#0F6B43]'
+                }`}
               />
             )}
           </TabsTrigger>
@@ -141,13 +205,13 @@ export function NavTabs() {
             />
           )}
         </TabsTrigger>
-        <TabsTrigger value="compare">Compare</TabsTrigger>
+        {!hideCompare && <TabsTrigger value="compare">Compare</TabsTrigger>}
         <TabsTrigger value="sources">Sources</TabsTrigger>
       </TabsList>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         <TabsContent value="overview" className="space-y-2.5">
-          {backendState === 'offline' && backendError && (
+          {backendState === 'offline' && backendError && !curatedDemo && (
             <ErrorPanel
               title="Local backend unreachable"
               message={backendError}
@@ -189,9 +253,19 @@ export function NavTabs() {
                 <ListingOverviewPanel
                   investigation={investigation}
                   adjustedCostView={adjustedCostView}
+                  curatedDemo={curatedDemo}
                   onOpenSpecs={scrollToEvidence}
-                  onOpenCosts={() => setActiveSection('costs')}
+                  onOpenCosts={() =>
+                    setActiveSection(curatedDemo ? 'lab' : 'costs')
+                  }
                   onOpenLabReport={() => setActiveSection('lab')}
+                  onOpenCommunity={() => setActiveSection('community')}
+                />
+              ) : curatedDemo ? (
+                <CuratedDemoOverviewPanel
+                  demo={curatedDemo}
+                  onOpenLabReport={() => setActiveSection('lab')}
+                  onOpenCommunity={() => setActiveSection('community')}
                 />
               ) : (
                 !isInProgress &&
@@ -213,7 +287,13 @@ export function NavTabs() {
 
         {isFoodMode ? (
           <TabsContent value="lab" className="space-y-2.5">
-            {isInProgress ? (
+            {curatedDemo ? (
+              <LabReportPanel
+                labEvidence={curatedDemo.labEvidence}
+                hasInvestigation={true}
+                curatedDemo={curatedDemo}
+              />
+            ) : isInProgress ? (
               <InvestigationProgressPanel
                 investigation={investigation}
                 isFoodMode={true}
@@ -252,7 +332,13 @@ export function NavTabs() {
         )}
 
         <TabsContent value="community" className="space-y-2.5">
-          {isInProgress ? (
+          {curatedDemo ? (
+            <CommunityNotesPanel
+              notes={curatedDemo.communityNotes}
+              hasInvestigation={true}
+              curatedDemo={curatedDemo}
+            />
+          ) : isInProgress ? (
             <InvestigationProgressPanel
               investigation={investigation}
               isFoodMode={isFoodMode}
@@ -265,16 +351,18 @@ export function NavTabs() {
           )}
         </TabsContent>
 
-        <TabsContent value="compare">
-          <ComparePanel
-            domainMode={isFoodMode ? 'food' : parsedUrl.supported ? 'tech' : 'all'}
-            personalEstimateNote={personalEstimateNote}
-            onAdjustEstimate={() => setActiveSection('costs')}
-          />
-        </TabsContent>
+        {!hideCompare && (
+          <TabsContent value="compare">
+            <ComparePanel
+              domainMode={isFoodMode ? 'food' : parsedUrl.supported ? 'tech' : 'all'}
+              personalEstimateNote={personalEstimateNote}
+              onAdjustEstimate={() => setActiveSection('costs')}
+            />
+          </TabsContent>
+        )}
 
         <TabsContent value="sources">
-          <SourcesPanel sources={investigation?.sources ?? []} />
+          <SourcesPanel sources={mergedSources} />
         </TabsContent>
       </div>
 
@@ -284,7 +372,15 @@ export function NavTabs() {
           {footerMeta}
         </small>
 
-        {showFooterCheck ? (
+        {curatedDemo ? (
+          <Button
+            size="sm"
+            className="h-8 px-3.5"
+            onClick={() => setActiveSection('lab')}
+          >
+            View lab report
+          </Button>
+        ) : showFooterCheck ? (
           <Button
             size="sm"
             className="h-8 px-3.5"
