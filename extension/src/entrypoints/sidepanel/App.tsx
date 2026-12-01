@@ -38,10 +38,37 @@ export function App() {
   useEffect(() => {
     void init();
 
+    let panelWindowId: number | null = null;
+
+    const getPanelWindowId = async (): Promise<number | null> => {
+      if (panelWindowId !== null) return panelWindowId;
+      if (typeof chrome !== 'undefined' && chrome.windows?.getCurrent) {
+        try {
+          const win = await chrome.windows.getCurrent();
+          if (typeof win?.id === 'number') {
+            panelWindowId = win.id;
+            return panelWindowId;
+          }
+        } catch {
+          // ignore window lookup errors
+        }
+      }
+      return null;
+    };
+
     const syncActiveTab = async () => {
       if (typeof chrome === 'undefined' || !chrome.tabs?.query) return;
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      setActiveTab(tab?.url ?? '', tab?.title ?? '');
+      const winId = await getPanelWindowId();
+      const [tab] = await chrome.tabs.query(
+        winId !== null
+          ? { active: true, windowId: winId }
+          : { active: true, currentWindow: true },
+      );
+      if (!tab) return;
+      if (panelWindowId === null && typeof tab.windowId === 'number') {
+        panelWindowId = tab.windowId;
+      }
+      setActiveTab(tab.url ?? '', tab.title ?? '');
       void tryDetectLocationFromTab(tab);
     };
 
@@ -49,7 +76,10 @@ export function App() {
 
     if (typeof chrome === 'undefined' || !chrome.tabs) return;
 
-    const handleActivated = () => {
+    const handleActivated = (activeInfo: { tabId: number; windowId: number }) => {
+      if (panelWindowId !== null && activeInfo.windowId !== panelWindowId) {
+        return;
+      }
       void syncActiveTab();
     };
 
@@ -58,8 +88,13 @@ export function App() {
       changeInfo: { status?: string; url?: string },
       tab: chrome.tabs.Tab,
     ) => {
-      if (tab.active && (changeInfo.url || changeInfo.status === 'complete')) {
-        setActiveTab(tab.url ?? '', tab.title ?? '');
+      if (!tab.active) return;
+      if (panelWindowId !== null && tab.windowId !== panelWindowId) {
+        return;
+      }
+      if (!tab.url) return;
+      if (changeInfo.url || changeInfo.status === 'complete') {
+        setActiveTab(tab.url, tab.title ?? '');
         void tryDetectLocationFromTab(tab);
       }
     };

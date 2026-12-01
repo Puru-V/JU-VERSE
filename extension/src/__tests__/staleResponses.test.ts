@@ -193,6 +193,7 @@ function resetStore() {
     activeTabUrl: '',
     activeTabTitle: '',
     investigation: null,
+    investigationCache: {},
     isSubmitting: false,
     isRecalculatingCosts: false,
     investigationError: null,
@@ -461,5 +462,121 @@ describe('stale investigation & compare response guards', () => {
     deferredErr.resolve(makeJsonResponse({ message: 'Old compare failed' }, 500));
     await thirdReq;
     expect(useAppStore.getState().compareError).toBeNull();
+  });
+
+  it('preserves investigation data when in-page clicks change Amazon query params, ref path, or hash on the same product', () => {
+    const initialUrl =
+      'https://www.amazon.in/Canon-PIXMA-E477-Inkjet-Colour/dp/B0PRODA001/?th=1';
+    useAppStore.getState().setActiveTab(initialUrl, 'Canon PIXMA E477');
+    const completed = makeInvestigation('inv-a', URL_A, 'B0PRODA001', 'completed');
+    useAppStore.setState({ investigation: completed });
+
+    // Clicking reviews / specs / gallery / coupons mutates hash, query params, and /ref=...
+    useAppStore
+      .getState()
+      .setActiveTab(
+        'https://www.amazon.in/Canon-PIXMA-E477-Inkjet-Colour/dp/B0PRODA001/ref=dp_atch_dss_lol?th=1&psc=1#customerReviews',
+        'Canon PIXMA E477',
+      );
+    expect(useAppStore.getState().investigation?.id).toBe('inv-a');
+
+    useAppStore
+      .getState()
+      .setActiveTab(
+        'https://www.amazon.in/gp/product/B0PRODA001?ref_=pd_rhf_dp#productDetails',
+        '',
+      );
+    expect(useAppStore.getState().investigation?.id).toBe('inv-a');
+    expect(useAppStore.getState().activeTabTitle).toBe('Canon PIXMA E477');
+  });
+
+  it('keeps in-flight investigation and polling alive when the user clicks buttons on the same product page', async () => {
+    const deferredCreate = createDeferred<Response>();
+    const fetchSpy = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/investigations')) {
+        return deferredCreate.promise;
+      }
+      return Promise.resolve(
+        makeJsonResponse(makeInvestigation('inv-a', URL_A, 'B0PRODA001', 'completed')),
+      );
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    useAppStore
+      .getState()
+      .setActiveTab('https://www.amazon.in/Canon-E477/dp/B0PRODA001?th=1', 'Canon E477');
+    const req = useAppStore.getState().investigateCurrentProduct();
+
+    // User clicks an in-page button while request is still in flight
+    useAppStore
+      .getState()
+      .setActiveTab(
+        'https://www.amazon.in/Canon-E477/dp/B0PRODA001/ref=sr_1_1?psc=1#reviews',
+        'Canon E477',
+      );
+    expect(useAppStore.getState().isSubmitting).toBe(true);
+
+    deferredCreate.resolve(
+      makeJsonResponse(makeInvestigation('inv-a', URL_A, 'B0PRODA001', 'queued'), 202),
+    );
+    await req;
+    expect(useAppStore.getState().investigation?.status).toBe('queued');
+
+    // User clicks another button while polling
+    useAppStore
+      .getState()
+      .setActiveTab(
+        'https://www.amazon.in/Canon-E477/dp/B0PRODA001?th=1#technicalSpecifications',
+        'Canon E477',
+      );
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(useAppStore.getState().investigation?.status).toBe('completed');
+    expect(useAppStore.getState().investigation?.id).toBe('inv-a');
+  });
+
+  it('restores cached investigation when navigating away to another product and returning', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          makeJsonResponse(makeInvestigation('inv-a', URL_A, 'B0PRODA001', 'completed')),
+        ),
+      ),
+    );
+
+    useAppStore.getState().setActiveTab(URL_A, 'Product A');
+    await useAppStore.getState().investigateCurrentProduct();
+    expect(useAppStore.getState().investigation?.id).toBe('inv-a');
+
+    // Navigate to Product B -> clears active view (B not cached)
+    useAppStore.getState().setActiveTab(URL_B, 'Product B');
+    expect(useAppStore.getState().investigation).toBeNull();
+
+    // Return to Product A (even with different query params) -> immediately restored
+    useAppStore
+      .getState()
+      .setActiveTab(`${URL_A}?ref_=nav_back#top`, 'Product A');
+    expect(useAppStore.getState().investigation?.id).toBe('inv-a');
+  });
+
+  it('preserves Flipkart data across tracking query changes but switches when pid changes', () => {
+    const fkUrl1 =
+      'https://www.flipkart.com/canon-pixma-e477/p/itm123456?pid=PRNE477BLK&lid=LST1&q=printer';
+    const fkUrlSamePid =
+      'https://www.flipkart.com/canon-pixma-e477/p/itm123456?pid=PRNE477BLK&otracker=reviews#reviews';
+    const fkUrlOtherPid =
+      'https://www.flipkart.com/canon-pixma-e477/p/itm123456?pid=PRNE477WHT&lid=LST2';
+
+    useAppStore.getState().setActiveTab(fkUrl1, 'Canon E477 Black');
+    useAppStore.setState({
+      investigation: makeInvestigation('inv-fk', fkUrl1, 'PRNE477BLK', 'completed'),
+    });
+
+    useAppStore.getState().setActiveTab(fkUrlSamePid, 'Canon E477 Black');
+    expect(useAppStore.getState().investigation?.id).toBe('inv-fk');
+
+    useAppStore.getState().setActiveTab(fkUrlOtherPid, 'Canon E477 White');
+    expect(useAppStore.getState().investigation).toBeNull();
   });
 });

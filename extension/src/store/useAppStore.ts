@@ -18,6 +18,9 @@ import {
   DEFAULT_BACKEND_URL,
   getBackendUrl,
   getDeliveryPincode,
+  getSessionInvestigationCache,
+  pruneInvestigationCache,
+  saveSessionInvestigationCache,
   setBackendUrl as persistBackendUrl,
   setDeliveryPincode as persistDeliveryPincode,
 } from '@/lib/storage';
@@ -82,6 +85,25 @@ function sameSelection(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((id, idx) => id === b[idx]);
 }
 
+/**
+ * Stable per-product key so in-page clicks that only mutate query params,
+ * tracking refs, or #hash fragments on the same product do not reset state.
+ */
+export function getProductKey(parsedUrl: UrlParseResult, rawUrl: string): string {
+  if (parsedUrl.supported) {
+    return `${parsedUrl.marketplace}:${parsedUrl.canonicalUrl}`;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
 function getDomainModeForContext(
   parsedUrl: UrlParseResult,
   investigation: InvestigationResponse | null,
@@ -120,6 +142,7 @@ interface AppState {
   backendError: string | null;
 
   investigation: InvestigationResponse | null;
+  investigationCache: Record<string, InvestigationResponse>;
   isSubmitting: boolean;
   isRecalculatingCosts: boolean;
   investigationError: string | null;
@@ -157,9 +180,23 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => {
+  const rememberCompletedInvestigation = (
+    productKey: string,
+    inv: InvestigationResponse,
+  ) => {
+    if (!productKey || inv.status !== 'completed') return;
+    const prev = get().investigationCache;
+    const nextRaw = { ...prev };
+    delete nextRaw[productKey];
+    nextRaw[productKey] = inv;
+    const next = pruneInvestigationCache(nextRaw);
+    set({ investigationCache: next });
+    void saveSessionInvestigationCache(next);
+  };
+
   const startPolling = (
     investigationId: string,
-    expectedActiveUrl: string,
+    expectedProductKey: string,
     expectedInvToken: number,
     attempt = 0,
   ) => {
@@ -169,7 +206,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const isStalePoll = () =>
       token !== pollToken ||
       expectedInvToken !== investigationRequestToken ||
-      get().activeTabUrl !== expectedActiveUrl;
+      getProductKey(get().parsedUrl, get().activeTabUrl) !== expectedProductKey;
 
     const tick = async (currentAttempt: number) => {
       if (isStalePoll()) return;
@@ -190,6 +227,7 @@ export const useAppStore = create<AppState>((set, get) => {
           void get().autoFillDeliveryPincode(resolvedPin);
         }
 
+        rememberCompletedInvestigation(expectedProductKey, latest);
         set({
           investigation: latest,
           investigationError:
@@ -238,6 +276,7 @@ export const useAppStore = create<AppState>((set, get) => {
     backendError: null,
 
     investigation: null,
+    investigationCache: {},
     isSubmitting: false,
     isRecalculatingCosts: false,
     investigationError: null,
@@ -251,23 +290,50 @@ export const useAppStore = create<AppState>((set, get) => {
     compareError: null,
 
     init: async () => {
-      const [savedUrl, savedPincode] = await Promise.all([
+      const [savedUrl, savedPincode, sessionCache] = await Promise.all([
         getBackendUrl(),
         getDeliveryPincode(),
+        getSessionInvestigationCache(),
       ]);
-      set({ backendUrl: savedUrl, deliveryPincode: savedPincode });
+      const mergedCache = pruneInvestigationCache({
+        ...sessionCache,
+        ...get().investigationCache,
+      });
+      const currentState = get();
+      const currentKey = getProductKey(
+        currentState.parsedUrl,
+        currentState.activeTabUrl,
+      );
+      const restoredInvestigation =
+        currentState.investigation === null &&
+        !currentState.isSubmitting &&
+        currentState.parsedUrl.supported
+          ? mergedCache[currentKey] ?? null
+          : currentState.investigation;
+      set({
+        backendUrl: savedUrl,
+        deliveryPincode: savedPincode,
+        investigationCache: mergedCache,
+        investigation: restoredInvestigation,
+      });
       await get().checkBackendStatus();
     },
 
     setActiveTab: (url: string, title = '') => {
-      const prevUrl = get().activeTabUrl;
+      const prevState = get();
+      const prevKey = getProductKey(prevState.parsedUrl, prevState.activeTabUrl);
       const parsedUrl = parseProductUrl(url);
-      if (prevUrl === url) {
-        set({ activeTabTitle: title, parsedUrl });
+      const nextKey = getProductKey(parsedUrl, url);
+      if (prevKey === nextKey) {
+        set({
+          activeTabUrl: url,
+          activeTabTitle: title || prevState.activeTabTitle,
+          parsedUrl,
+        });
         return;
       }
       invalidateInvestigationRequests();
-      const currentSection = get().activeSection;
+      const currentSection = prevState.activeSection;
       const isQuickCommerce =
         parsedUrl.supported && parsedUrl.requiresPincode;
       const nextSection: NavSection =
@@ -276,8 +342,8 @@ export const useAppStore = create<AppState>((set, get) => {
           ? 'overview'
           : currentSection;
       const prevDomain = getDomainModeForContext(
-        get().parsedUrl,
-        get().investigation,
+        prevState.parsedUrl,
+        prevState.investigation,
       );
       const nextDomain = getDomainModeForContext(parsedUrl, null);
       const domainChanged =
@@ -285,6 +351,9 @@ export const useAppStore = create<AppState>((set, get) => {
       if (domainChanged) {
         invalidateCompareRequests();
       }
+      const cachedInvestigation = parsedUrl.supported
+        ? prevState.investigationCache[nextKey] ?? null
+        : null;
       set({
         activeTabUrl: url,
         activeTabTitle: title,
@@ -292,7 +361,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activeSection: nextSection,
         detectedLat: null,
         detectedLng: null,
-        investigation: null,
+        investigation: cachedInvestigation,
         isSubmitting: false,
         isRecalculatingCosts: false,
         investigationError: null,
@@ -428,7 +497,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       invalidateInvestigationRequests();
       const reqToken = investigationRequestToken;
-      const reqActiveUrl = activeTabUrl;
+      const reqProductKey = getProductKey(parsedUrl, activeTabUrl);
       set({
         isSubmitting: true,
         isRecalculatingCosts: false,
@@ -449,7 +518,7 @@ export const useAppStore = create<AppState>((set, get) => {
         );
         if (
           reqToken !== investigationRequestToken ||
-          get().activeTabUrl !== reqActiveUrl
+          getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
         ) {
           return;
         }
@@ -457,6 +526,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (resolvedPin && isValidPincode(resolvedPin) && !get().deliveryPincode) {
           void get().autoFillDeliveryPincode(resolvedPin);
         }
+        rememberCompletedInvestigation(reqProductKey, result);
         set({
           isSubmitting: false,
           investigation: result,
@@ -468,12 +538,12 @@ export const useAppStore = create<AppState>((set, get) => {
         });
 
         if (isActiveStatus(result.status)) {
-          startPolling(result.id, reqActiveUrl, reqToken);
+          startPolling(result.id, reqProductKey, reqToken);
         }
       } catch (err) {
         if (
           reqToken !== investigationRequestToken ||
-          get().activeTabUrl !== reqActiveUrl
+          getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
         ) {
           return;
         }
@@ -489,7 +559,8 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     retryCurrentInvestigation: async () => {
-      const { investigation, backendUrl, isSubmitting, activeTabUrl } = get();
+      const { investigation, backendUrl, isSubmitting, activeTabUrl, parsedUrl } =
+        get();
       if (isSubmitting) return;
       if (!investigation) {
         await get().investigateCurrentProduct(true);
@@ -498,7 +569,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       invalidateInvestigationRequests();
       const reqToken = investigationRequestToken;
-      const reqActiveUrl = activeTabUrl;
+      const reqProductKey = getProductKey(parsedUrl, activeTabUrl);
       set({
         isSubmitting: true,
         isRecalculatingCosts: false,
@@ -509,10 +580,11 @@ export const useAppStore = create<AppState>((set, get) => {
         const result = await retryInvestigation(backendUrl, investigation.id);
         if (
           reqToken !== investigationRequestToken ||
-          get().activeTabUrl !== reqActiveUrl
+          getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
         ) {
           return;
         }
+        rememberCompletedInvestigation(reqProductKey, result);
         set({
           isSubmitting: false,
           investigation: result,
@@ -523,12 +595,12 @@ export const useAppStore = create<AppState>((set, get) => {
           backendState: 'online',
         });
         if (isActiveStatus(result.status)) {
-          startPolling(result.id, reqActiveUrl, reqToken);
+          startPolling(result.id, reqProductKey, reqToken);
         }
       } catch (err) {
         if (
           reqToken !== investigationRequestToken ||
-          get().activeTabUrl !== reqActiveUrl
+          getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
         ) {
           return;
         }
@@ -544,15 +616,20 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     selectUsagePreset: async (preset: UsagePresetId) => {
-      const { investigation, backendUrl, isRecalculatingCosts, activeTabUrl } =
-        get();
+      const {
+        investigation,
+        backendUrl,
+        isRecalculatingCosts,
+        activeTabUrl,
+        parsedUrl,
+      } = get();
       if (!investigation || isRecalculatingCosts) return;
       if (investigation.cost_result?.selected_preset === preset) return;
 
       costRequestToken += 1;
       const reqCostToken = costRequestToken;
       const reqInvToken = investigationRequestToken;
-      const reqActiveUrl = activeTabUrl;
+      const reqProductKey = getProductKey(parsedUrl, activeTabUrl);
       const reqInvestigationId = investigation.id;
 
       set({ isRecalculatingCosts: true, investigationError: null });
@@ -565,11 +642,12 @@ export const useAppStore = create<AppState>((set, get) => {
         if (
           reqCostToken !== costRequestToken ||
           reqInvToken !== investigationRequestToken ||
-          get().activeTabUrl !== reqActiveUrl ||
+          getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey ||
           get().investigation?.id !== reqInvestigationId
         ) {
           return;
         }
+        rememberCompletedInvestigation(reqProductKey, updated);
         set({
           investigation: updated,
           isRecalculatingCosts: false,
@@ -578,7 +656,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (
           reqCostToken !== costRequestToken ||
           reqInvToken !== investigationRequestToken ||
-          get().activeTabUrl !== reqActiveUrl ||
+          getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey ||
           get().investigation?.id !== reqInvestigationId
         ) {
           return;
