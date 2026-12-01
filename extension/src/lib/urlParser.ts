@@ -29,9 +29,9 @@ const BLINKIT_HOSTS = new Set(['blinkit.com', 'www.blinkit.com', 'm.blinkit.com'
 const AMAZON_PRODUCT_REGEX = /(?:^|\/)(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?:\/|$)/i;
 const FLIPKART_PRODUCT_REGEX = /^(?:\/[^/]+)?\/p\/([a-zA-Z0-9]{6,64})(?:\/|$)/;
 const INSTAMART_SWIGGY_REGEX =
-  /^\/instamart\/(?:item\/|p\/(?:[^/]+\/|[^/]+-))([A-Z0-9]{8,20})(?:\/|$)/;
+  /^\/(?:stores\/)?instamart\/(?:item\/|p\/(?:[^/]+\/|[^/]+-))([A-Z0-9]{8,20})(?:\/|$)/i;
 const INSTAMART_APEX_REGEX =
-  /^\/(?:item\/|p\/(?:[^/]+\/|[^/]+-))([A-Z0-9]{8,20})(?:\/|$)/;
+  /^\/(?:item\/|p\/(?:[^/]+\/|[^/]+-))([A-Z0-9]{8,20})(?:\/|$)/i;
 const BLINKIT_PRODUCT_REGEX = /^(?:\/prn\/[^/]+)?\/prid\/(\d{3,16})(?:\/|$)/;
 const SPIN_ID_REGEX = /^[A-Za-z0-9]{6,32}$/;
 const PINCODE_REGEX = /^[1-9]\d{5}$/;
@@ -135,7 +135,7 @@ export function parseProductUrl(rawUrl: string | undefined | null): UrlParseResu
   }
 
   if (SWIGGY_HOSTS.has(host)) {
-    if (!path.startsWith('/instamart')) {
+    if (!path.startsWith('/instamart') && !path.startsWith('/stores/instamart')) {
       return {
         supported: false,
         reason: 'not_product_page',

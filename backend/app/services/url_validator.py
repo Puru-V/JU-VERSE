@@ -27,14 +27,17 @@ FLIPKART_PRODUCT_REGEX = re.compile(
 
 # Swiggy Instamart:
 #   swiggy.com/instamart/item/<spin_id>
-#   swiggy.com/instamart/p/<slug>-<spin_id> or /instamart/p/<slug>/<spin_id>
+#   swiggy.com/stores/instamart/item/<spin_id>
+#   swiggy.com/(stores/)?instamart/p/<slug>-<spin_id> or /p/<slug>/<spin_id>
 #   instamart.in/item/<spin_id>
 #   instamart.in/p/<slug>-<spin_id> or /p/<slug>/<spin_id>
 INSTAMART_SWIGGY_REGEX = re.compile(
-    r"^/instamart/(?:item/|p/(?:[^/]+/|[^/]+-))([A-Z0-9]{8,20})(?:/|$)",
+    r"^/(?:stores/)?instamart/(?:item/|p/(?:[^/]+/|[^/]+-))([A-Z0-9]{8,20})(?:/|$)",
+    re.IGNORECASE,
 )
 INSTAMART_APEX_REGEX = re.compile(
     r"^/(?:item/|p/(?:[^/]+/|[^/]+-))([A-Z0-9]{8,20})(?:/|$)",
+    re.IGNORECASE,
 )
 
 # Blinkit: /prn/<slug>/prid/<product_id> or /prid/<product_id>
@@ -203,7 +206,7 @@ def validate_product_url(raw_url: str) -> ValidatedProductUrl:
         )
 
     if host in SWIGGY_HOSTS:
-        if not path.startswith("/instamart"):
+        if not (path.startswith("/instamart") or path.startswith("/stores/instamart")):
             raise ProductUrlValidationError(
                 "not_product_page",
                 "Open a specific Swiggy Instamart product page (/instamart/item/...) to investigate.",

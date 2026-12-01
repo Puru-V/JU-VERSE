@@ -207,6 +207,7 @@ function extractPageLocation(): DetectedPageLocation {
 export default defineContentScript({
   matches: [
     '*://*.swiggy.com/instamart/*',
+    '*://*.swiggy.com/stores/instamart/*',
     '*://*.instamart.in/*',
     '*://*.blinkit.com/*',
   ],

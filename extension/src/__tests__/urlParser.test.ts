@@ -46,6 +46,17 @@ describe('parseProductUrl', () => {
       expect(im.requiresPincode).toBe(true);
     }
 
+    const imStores = parseProductUrl(
+      'https://www.swiggy.com/stores/instamart/item/CTQ2SPHYA5?custom_back=false',
+    );
+    expect(imStores.supported).toBe(true);
+    if (imStores.supported) {
+      expect(imStores.marketplace).toBe('instamart');
+      expect(imStores.productId).toBe('CTQ2SPHYA5');
+      expect(imStores.canonicalUrl).toBe('https://www.swiggy.com/instamart/item/CTQ2SPHYA5');
+      expect(imStores.requiresPincode).toBe(true);
+    }
+
     const imSlug = parseProductUrl(
       'https://instamart.in/p/amul-high-protein-blueberry-shake-20g-protein-FRD68HUW2P',
     );

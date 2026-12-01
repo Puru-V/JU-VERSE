@@ -92,6 +92,13 @@ def test_url_validator_supports_instamart_spin_id_and_blinkit_prid_and_rejects_n
     assert im.product_id == "9XJCBD88DO"
     assert im.canonical_url == "https://www.swiggy.com/instamart/item/9XJCBD88DO"
 
+    im_stores = validate_product_url(
+        "https://www.swiggy.com/stores/instamart/item/CTQ2SPHYA5?custom_back=false"
+    )
+    assert im_stores.marketplace == "instamart"
+    assert im_stores.product_id == "CTQ2SPHYA5"
+    assert im_stores.canonical_url == "https://www.swiggy.com/instamart/item/CTQ2SPHYA5"
+
     im_apex = validate_product_url(
         "https://instamart.in/p/amul-high-protein-blueberry-shake-20g-protein-FRD68HUW2P"
     )
