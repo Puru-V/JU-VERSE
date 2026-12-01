@@ -480,6 +480,7 @@ export function createInvestigation(
   pincode?: string | null,
   lat?: number | null,
   lng?: number | null,
+  pageTitle?: string | null,
 ): Promise<InvestigationResponse> {
   const payload: Record<string, unknown> = {
     url: productUrl,
@@ -496,6 +497,9 @@ export function createInvestigation(
   ) {
     payload.lat = lat;
     payload.lng = lng;
+  }
+  if (typeof pageTitle === 'string' && pageTitle.trim().length > 0) {
+    payload.page_title = pageTitle.trim().slice(0, 300);
   }
   return requestJson<InvestigationResponse>(
     baseUrl,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 
 from app.clients.llm import LLMAdapter
@@ -9,6 +10,7 @@ from app.clients.scrapingdog import (
     ScrapingdogClient,
     ScrapingdogError,
     ScrapingdogNotConfiguredError,
+    ScrapingdogNotFoundError,
 )
 from app.core.config import Settings, get_settings
 from app.db.cache import CacheStore, InMemoryCacheStore, PostgresCacheStore
@@ -47,6 +49,89 @@ from app.services.url_validator import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _clean_instamart_search_query(page_title: str) -> str:
+    """Turn a browser tab title into a clean Instamart search query."""
+    text = (page_title or "").strip()
+    if not text:
+        return ""
+    # Strip trailing site suffixes like "Online | Swiggy Instamart", "| Swiggy", "- Swiggy Instamart"
+    text = re.sub(
+        r"\s*(?:\||-|–|—)\s*(?:swiggy\s*instamart|instamart|swiggy).*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        r"\s+online\s+at\s+best\s+price.*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\s+online\s*$", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^buy\s+", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip(" -|–—")
+    # Cap query length cleanly at word boundary (~80 chars) so search stays high-recall
+    if len(text) > 80:
+        clipped = text[:80].rsplit(" ", 1)[0].strip(" ,-|")
+        if len(clipped) >= 20:
+            text = clipped
+    return text
+
+
+def _resolve_instamart_spin_id_from_search(
+    products: object,
+    target_id: str,
+    query: str,
+) -> str | None:
+    """
+    Match a Swiggy URL ID (often product_id / sku_id / parent_product_id on
+    /stores/instamart/item/<id>) to Scrapingdog's required catalog spin_id.
+    """
+    if not isinstance(products, list) or not products:
+        return None
+    target_upper = target_id.strip().upper()
+
+    # Priority 1: Exact ID match on product_id, sku_id, parent_product_id, or spin_id
+    for item in products:
+        if not isinstance(item, dict):
+            continue
+        spin_id = str(item.get("spin_id") or "").strip()
+        if not spin_id:
+            continue
+        candidate_ids = {
+            str(item.get("product_id") or "").strip().upper(),
+            str(item.get("sku_id") or "").strip().upper(),
+            str(item.get("parent_product_id") or "").strip().upper(),
+            spin_id.upper(),
+        }
+        if target_upper in candidate_ids:
+            return spin_id
+
+    # Priority 2: Strong name overlap with the tab title (only when >=60% tokens match)
+    query_tokens = {
+        tok for tok in re.findall(r"[a-z0-9]+", query.lower()) if len(tok) >= 3
+    }
+    if len(query_tokens) < 2:
+        return None
+    best_spin: str | None = None
+    best_score = 0.0
+    for item in products[:5]:
+        if not isinstance(item, dict):
+            continue
+        spin_id = str(item.get("spin_id") or "").strip()
+        name = str(item.get("name") or "").lower()
+        if not spin_id or not name:
+            continue
+        name_tokens = {tok for tok in re.findall(r"[a-z0-9]+", name) if len(tok) >= 3}
+        if not name_tokens:
+            continue
+        overlap = len(query_tokens & name_tokens) / len(query_tokens)
+        if overlap > best_score:
+            best_score = overlap
+            best_spin = spin_id
+    return best_spin if best_score >= 0.6 else None
 
 
 @dataclass(frozen=True)
@@ -90,6 +175,7 @@ class InvestigationService:
         self._ttl_hours = ttl_hours
         self._timeout_seconds = timeout_seconds
         self._tasks: set[asyncio.Task[None]] = set()
+        self._page_titles: dict[str, str] = {}
 
     @classmethod
     def from_runtime(cls, settings: Settings | None = None) -> InvestigationService:
@@ -169,6 +255,7 @@ class InvestigationService:
         pincode: str | None = None,
         lat: float | None = None,
         lng: float | None = None,
+        page_title: str | None = None,
     ) -> InvestigationOutcome:
         validated = validate_product_url(raw_url)
         resolved_pincode: str | None = None
@@ -185,6 +272,12 @@ class InvestigationService:
             validated.product_id,
             location_key,
         )
+
+        effective_page_title = (page_title or "").strip() or self._page_titles.get(
+            validated.canonical_url
+        )
+        if effective_page_title:
+            self._page_titles[validated.canonical_url] = effective_page_title
 
         acquisition: AcquisitionResult = await self._store.acquire_or_create(
             marketplace=validated.marketplace,
@@ -206,6 +299,7 @@ class InvestigationService:
                 lat=resolved_lat,
                 lng=resolved_lng,
                 location_key=location_key,
+                page_title=effective_page_title,
             )
 
         return InvestigationOutcome(
@@ -336,6 +430,7 @@ class InvestigationService:
         lat: float | None = None,
         lng: float | None = None,
         location_key: str | None = None,
+        page_title: str | None = None,
     ) -> None:
         task = asyncio.create_task(
             self._execute_with_timeout(
@@ -349,6 +444,7 @@ class InvestigationService:
                 lat=lat,
                 lng=lng,
                 location_key=location_key,
+                page_title=page_title,
             ),
             name=f"investigation-{investigation_id}",
         )
@@ -368,6 +464,7 @@ class InvestigationService:
         lat: float | None = None,
         lng: float | None = None,
         location_key: str | None = None,
+        page_title: str | None = None,
     ) -> None:
         try:
             await asyncio.wait_for(
@@ -382,6 +479,7 @@ class InvestigationService:
                     lat=lat,
                     lng=lng,
                     location_key=location_key,
+                    page_title=page_title,
                 ),
                 timeout=self._timeout_seconds,
             )
@@ -465,6 +563,7 @@ class InvestigationService:
         lat: float | None = None,
         lng: float | None = None,
         location_key: str | None = None,
+        page_title: str | None = None,
     ) -> None:
         # Stage 1: Fetch & parse marketplace listing
         await self._store.mark_fetching(investigation_id)
@@ -478,6 +577,7 @@ class InvestigationService:
             cache_key = build_listing_cache_key(marketplace, product_id, eff_loc_key)
 
             payload: dict | None = None
+            resolved_product_id = product_id
             if not force_refresh:
                 cached_payload = await self._cache_store.get(cache_key)
                 if isinstance(cached_payload, dict):
@@ -485,12 +585,51 @@ class InvestigationService:
 
             if payload is None:
                 if marketplace == "instamart":
-                    payload = await self._scrapingdog.fetch_instamart_product(
-                        product_id,
-                        pincode=effective_pin,
-                        lat=lat,
-                        lng=lng,
-                    )
+                    try:
+                        payload = await self._scrapingdog.fetch_instamart_product(
+                            product_id,
+                            pincode=effective_pin,
+                            lat=lat,
+                            lng=lng,
+                        )
+                    except ScrapingdogNotFoundError:
+                        # Swiggy /stores/instamart/item/<id> URLs often carry Swiggy's
+                        # product_id or sku_id rather than the catalog spin_id expected
+                        # by Scrapingdog /swiggy/instamart/product.
+                        search_query = _clean_instamart_search_query(page_title or "")
+                        if search_query and hasattr(
+                            self._scrapingdog, "search_instamart_products"
+                        ):
+                            logger.info(
+                                "Instamart ID %s returned 404; resolving spin_id via search query=%r",
+                                product_id,
+                                search_query,
+                            )
+                            search_data = await self._scrapingdog.search_instamart_products(
+                                search_query,
+                                pincode=effective_pin,
+                                lat=lat,
+                                lng=lng,
+                            )
+                            resolved_spin = _resolve_instamart_spin_id_from_search(
+                                search_data.get("products")
+                                if isinstance(search_data, dict)
+                                else [],
+                                product_id,
+                                search_query,
+                            )
+                            if resolved_spin and resolved_spin != product_id:
+                                resolved_product_id = resolved_spin
+                                payload = await self._scrapingdog.fetch_instamart_product(
+                                    resolved_spin,
+                                    pincode=effective_pin,
+                                    lat=lat,
+                                    lng=lng,
+                                )
+                            else:
+                                raise
+                        else:
+                            raise
                 else:
                     payload = await self._scrapingdog.fetch_blinkit_product(
                         product_id,
@@ -503,8 +642,7 @@ class InvestigationService:
             # Extract pincode from returned payload.location if we fetched via lat/lng
             if not effective_pin and isinstance(payload.get("location"), dict):
                 addr = str(payload["location"].get("address") or "")
-                import re as _re
-                m_pin = _re.search(r"\b([1-9]\d{5})\b", addr)
+                m_pin = re.search(r"\b([1-9]\d{5})\b", addr)
                 if m_pin:
                     effective_pin = m_pin.group(1)
 
@@ -513,7 +651,7 @@ class InvestigationService:
             if marketplace == "instamart":
                 extracted, food_product = parse_instamart_product_payload(
                     payload,
-                    spin_id=product_id,
+                    spin_id=resolved_product_id,
                     pincode=display_loc,
                     canonical_url=canonical_url,
                 )

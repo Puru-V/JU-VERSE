@@ -86,6 +86,7 @@ async def create_investigation(
             pincode=payload.pincode,
             lat=payload.lat,
             lng=payload.lng,
+            page_title=payload.page_title,
         )
     except ProductUrlValidationError as exc:
         raise HTTPException(

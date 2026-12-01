@@ -27,6 +27,10 @@ class ScrapingdogNotConfiguredError(ScrapingdogError):
     """Raised when SCRAPINGDOG_API_KEY is missing."""
 
 
+class ScrapingdogNotFoundError(ScrapingdogError):
+    """Raised when a marketplace product endpoint returns HTTP 404."""
+
+
 class ScrapingdogTransientError(ScrapingdogError):
     """Retryable transient error (network failure or 5xx/429)."""
 
@@ -283,6 +287,10 @@ class ScrapingdogClient:
             "/swiggy/instamart/product",
             params=params,
         )
+        if response.status_code == 404:
+            raise ScrapingdogNotFoundError(
+                "Scrapingdog Instamart product API failed (HTTP 404)."
+            )
         if response.status_code != 200:
             raise ScrapingdogError(
                 f"Scrapingdog Instamart product API failed (HTTP {response.status_code})."
@@ -293,6 +301,57 @@ class ScrapingdogClient:
             raise ScrapingdogError("Scrapingdog Instamart API returned invalid JSON.") from exc
         if not isinstance(data, dict) or not data:
             raise ScrapingdogError("Scrapingdog Instamart API returned an empty payload.")
+        return data
+
+    async def search_instamart_products(
+        self,
+        query: str,
+        *,
+        pincode: str | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
+    ) -> dict[str, Any]:
+        """
+        Search Swiggy Instamart via Scrapingdog /swiggy/instamart/search.
+        Used to resolve catalog spin_id when a /stores/instamart/item/<id> URL
+        contains Swiggy's product_id/sku_id instead of spin_id.
+        """
+        if not self._api_key:
+            raise ScrapingdogNotConfiguredError(
+                "SCRAPINGDOG_API_KEY is not configured in backend/.env."
+            )
+        cleaned_query = query.strip()
+        if not cleaned_query:
+            return {"products": []}
+
+        self.scrape_call_count += 1
+        params: dict[str, Any] = {
+            "api_key": self._api_key,
+            "query": cleaned_query,
+        }
+        if pincode:
+            params["pincode"] = pincode
+        elif lat is not None and lng is not None:
+            params["lat"] = lat
+            params["lng"] = lng
+
+        response = await self._request_json(
+            "GET",
+            "/swiggy/instamart/search",
+            params=params,
+        )
+        if response.status_code != 200:
+            raise ScrapingdogError(
+                f"Scrapingdog Instamart search API failed (HTTP {response.status_code})."
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ScrapingdogError(
+                "Scrapingdog Instamart search API returned invalid JSON."
+            ) from exc
+        if not isinstance(data, dict):
+            return {"products": []}
         return data
 
     async def fetch_blinkit_product(

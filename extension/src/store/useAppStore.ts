@@ -542,6 +542,7 @@ export const useAppStore = create<AppState>((set, get) => {
         isSubmitting,
         investigation,
         activeTabUrl,
+        activeTabTitle,
       } = get();
       if (!parsedUrl.supported) {
         set({ investigationError: parsedUrl.message });
@@ -582,6 +583,7 @@ export const useAppStore = create<AppState>((set, get) => {
             : null,
           parsedUrl.requiresPincode && !hasValidPin ? detectedLat : null,
           parsedUrl.requiresPincode && !hasValidPin ? detectedLng : null,
+          activeTabTitle || null,
         );
         if (reqKeyToken !== getProductRequestToken(reqProductKey)) {
           return;

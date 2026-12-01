@@ -919,3 +919,107 @@ async def test_instamart_and_blinkit_accept_lat_lng_without_manual_pincode_and_i
         assert "lat" in bk_params[0] and "lon" in bk_params[0]
     finally:
         await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_instamart_stores_url_resolves_spin_id_on_404() -> None:
+    """
+    When a Swiggy /stores/instamart/item/<product_id> URL returns 404 from
+    /swiggy/instamart/product because the URL carries product_id instead of spin_id,
+    InvestigationService resolves the matching spin_id via /swiggy/instamart/search
+    and completes cleanly.
+    """
+    seen_calls: list[tuple[str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        params = dict(request.url.params)
+        seen_calls.append((path, params))
+        if path == "/swiggy/instamart/product":
+            if params.get("product_id") == "CTQ2SPHYA5":
+                return httpx.Response(
+                    404,
+                    json={"message": "Product not found", "status": 404, "success": False},
+                )
+            if params.get("product_id") == "PSVO78F6V4":
+                return httpx.Response(
+                    200,
+                    json={
+                        "location": {"address": "Hawala Kalan, Rajasthan 313001, India"},
+                        "product": {
+                            "spin_id": "PSVO78F6V4",
+                            "sku_id": "JYS8RAYAD7",
+                            "name": "Kellogg's Muesli 0% Added Sugar, High Protein 500 g",
+                            "brand": "Kellogg's",
+                            "quantity": "500 g",
+                            "mrp": 370,
+                            "offer_price": 248,
+                            "description": "Multigrain muesli with 0% added sugar.",
+                            "images": ["https://media-assets.swiggy.com/kelloggs.png"],
+                            "nutritional_info": "Energy: 380 kcal, Protein: 16 g, Added Sugar: 0 g",
+                            "ingredients": "Multigrain (Oats, Wheat, Corn), Almonds, Pumpkin Seeds",
+                        },
+                    },
+                )
+        if path == "/swiggy/instamart/search":
+            return httpx.Response(
+                200,
+                json={
+                    "products": [
+                        {
+                            "position": 1,
+                            "spin_id": "PSVO78F6V4",
+                            "sku_id": "JYS8RAYAD7",
+                            "product_id": "CTQ2SPHYA5",
+                            "parent_product_id": "APORFGMBR8",
+                            "name": "Kellogg's Muesli 0% Added Sugar, High Protein, 12 in 1 Power Breakfast",
+                        }
+                    ]
+                },
+            )
+        if path == "/google":
+            return httpx.Response(200, json={"organic_results": []})
+        return httpx.Response(404)
+
+    service = InvestigationService(
+        store=InMemoryInvestigationStore(),
+        cache_store=InMemoryCacheStore(),
+        scrapingdog_client=ScrapingdogClient(
+            api_key="mock-key",
+            transport=httpx.MockTransport(handler),
+            max_retries=1,
+        ),
+        afterbuy_service=AfterBuyService(),
+    )
+
+    try:
+        outcome = await service.start_or_reuse(
+            "https://www.swiggy.com/stores/instamart/item/CTQ2SPHYA5?custom_back=false",
+            pincode="313001",
+            page_title="Buy Kellogg's Muesli 0% Added Sugar, High Protein Online | Swiggy Instamart",
+        )
+        record = outcome.record
+        for _ in range(80):
+            polled = await service.get_by_id(record.id)
+            assert polled is not None
+            record = polled.record
+            if record.status in ("completed", "failed"):
+                break
+            await asyncio.sleep(0.02)
+
+        assert record.status == "completed"
+        assert record.listing_snapshot is not None
+        assert "Kellogg's Muesli" in record.listing_snapshot["title"]
+        assert record.listing_snapshot["price_inr"] == 248.0
+
+        product_ids_called = [
+            params.get("product_id")
+            for path, params in seen_calls
+            if path == "/swiggy/instamart/product"
+        ]
+        assert product_ids_called == ["CTQ2SPHYA5", "PSVO78F6V4"]
+        search_calls = [params for path, params in seen_calls if path == "/swiggy/instamart/search"]
+        assert len(search_calls) == 1
+        assert search_calls[0].get("query") == "Kellogg's Muesli 0% Added Sugar, High Protein"
+    finally:
+        await service.aclose()

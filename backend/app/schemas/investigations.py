@@ -25,6 +25,7 @@ class CreateInvestigationRequest(BaseModel):
     pincode: str | None = Field(default=None, max_length=16)
     lat: float | None = Field(default=None, ge=-90.0, le=90.0)
     lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    page_title: str | None = Field(default=None, max_length=300)
 
 
 class ListingSnapshot(BaseModel):
