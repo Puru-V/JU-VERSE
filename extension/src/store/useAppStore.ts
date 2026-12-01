@@ -42,6 +42,7 @@ export type NavSection =
   | 'specs'
   | 'costs'
   | 'lab'
+  | 'community'
   | 'compare'
   | 'sources';
 

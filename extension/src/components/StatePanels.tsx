@@ -377,7 +377,7 @@ function CommunityNotesCard({ notes }: { notes: CommunityNotes }) {
         <div className="border-t border-[#E6EBF2] pt-2 space-y-1.5">
           <p className="jv-meta">Cited posts ({notes.sources.length})</p>
           <ul className="space-y-1.5">
-            {notes.sources.slice(0, 4).map((src, idx) => (
+            {notes.sources.map((src, idx) => (
               <li key={`${src.url}-${idx}`}>
                 <a
                   href={src.url}
@@ -419,6 +419,34 @@ function CommunityNotesCard({ notes }: { notes: CommunityNotes }) {
       </p>
     </div>
   );
+}
+
+export function CommunityNotesPanel({
+  notes,
+  hasInvestigation,
+}: {
+  notes: CommunityNotes | null;
+  hasInvestigation: boolean;
+}) {
+  if (!hasInvestigation) {
+    return (
+      <EmptyPanel
+        title="Community notes"
+        message="Check a supported product listing to see real buyer feedback and watch-outs from public Reddit and X discussions."
+      />
+    );
+  }
+
+  if (!notes) {
+    return (
+      <EmptyPanel
+        title="No community discussions found"
+        message="No relevant public Reddit or X buyer discussions were found for this product yet."
+      />
+    );
+  }
+
+  return <CommunityNotesCard notes={notes} />;
 }
 
 export function ErrorPanel({
@@ -721,10 +749,6 @@ export function ListingOverviewPanel({
           </div>
         )}
 
-        {sp?.community_notes && (
-          <CommunityNotesCard notes={sp.community_notes} />
-        )}
-
         {specEntries.length > 0 && (
           <details className="jv-box group">
             <summary className="flex items-center justify-between list-none text-[13px] font-semibold text-[#0D2B4E]">
@@ -922,8 +946,6 @@ export function ListingOverviewPanel({
           />
         </div>
       )}
-
-      {sp?.community_notes && <CommunityNotesCard notes={sp.community_notes} />}
 
       {/* Compact Secondary Highlights / Extracted Specs Disclosure */}
       {(listing.highlights.length > 0 || specEntries.length > 0) && (
@@ -1467,10 +1489,6 @@ export function SpecPolicePanel({
             )}
           </div>
         </div>
-      )}
-
-      {!embedded && specResult.community_notes && (
-        <CommunityNotesCard notes={specResult.community_notes} />
       )}
     </div>
   );

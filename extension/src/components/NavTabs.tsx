@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { ComparePanel } from '@/components/ComparePanel';
 import { CostsPanel } from '@/components/CostsPanel';
 import {
+  CommunityNotesPanel,
   EmptyPanel,
   ErrorPanel,
   InvestigationProgressPanel,
@@ -56,6 +57,7 @@ export function NavTabs() {
     Boolean(investigation?.spec_result?.food_check);
 
   const hasLabReport = Boolean(investigation?.spec_result?.lab_evidence);
+  const hasCommunityNotes = Boolean(investigation?.spec_result?.community_notes);
 
   const excludeAdapter = Boolean(
     investigation?.id && ownedAdapterByInvestigationId[investigation.id],
@@ -118,8 +120,8 @@ export function NavTabs() {
       <TabsList aria-label="Report sections">
         <TabsTrigger value="overview">Overview</TabsTrigger>
         {isFoodMode ? (
-          <TabsTrigger value="lab" className="gap-1.5">
-            Lab Report
+          <TabsTrigger value="lab" className="gap-1">
+            Lab
             {hasLabReport && (
               <span
                 aria-hidden="true"
@@ -130,6 +132,15 @@ export function NavTabs() {
         ) : (
           <TabsTrigger value="costs">Costs</TabsTrigger>
         )}
+        <TabsTrigger value="community" className="gap-1">
+          Community
+          {hasCommunityNotes && (
+            <span
+              aria-hidden="true"
+              className="inline-block h-1.5 w-1.5 rounded-full bg-[#E86F12]"
+            />
+          )}
+        </TabsTrigger>
         <TabsTrigger value="compare">Compare</TabsTrigger>
         <TabsTrigger value="sources">Sources</TabsTrigger>
       </TabsList>
@@ -239,6 +250,20 @@ export function NavTabs() {
             )}
           </TabsContent>
         )}
+
+        <TabsContent value="community" className="space-y-2.5">
+          {isInProgress ? (
+            <InvestigationProgressPanel
+              investigation={investigation}
+              isFoodMode={isFoodMode}
+            />
+          ) : (
+            <CommunityNotesPanel
+              notes={investigation?.spec_result?.community_notes ?? null}
+              hasInvestigation={Boolean(investigation?.spec_result)}
+            />
+          )}
+        </TabsContent>
 
         <TabsContent value="compare">
           <ComparePanel
