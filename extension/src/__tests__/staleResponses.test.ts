@@ -194,6 +194,7 @@ function resetStore() {
     activeTabTitle: '',
     investigation: null,
     investigationCache: {},
+    submittingByKey: {},
     isSubmitting: false,
     isRecalculatingCosts: false,
     investigationError: null,
@@ -578,5 +579,96 @@ describe('stale investigation & compare response guards', () => {
 
     useAppStore.getState().setActiveTab(fkUrlOtherPid, 'Canon E477 White');
     expect(useAppStore.getState().investigation).toBeNull();
+  });
+
+  it('preserves in-progress investigation across tab switches and immediately resumes polling on return', async () => {
+    let pollCalls = 0;
+    const fetchSpy = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/investigations')) {
+        return Promise.resolve(
+          makeJsonResponse(
+            makeInvestigation('inv-a', URL_A, 'B0PRODA001', 'fetching_listing'),
+            202,
+          ),
+        );
+      }
+      pollCalls += 1;
+      return Promise.resolve(
+        makeJsonResponse(
+          makeInvestigation('inv-a', URL_A, 'B0PRODA001', 'completed'),
+        ),
+      );
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    // Start checking Product A -> backend returns active fetching_listing
+    useAppStore.getState().setActiveTab(URL_A, 'Product A');
+    await useAppStore.getState().investigateCurrentProduct();
+    expect(useAppStore.getState().investigation?.status).toBe('fetching_listing');
+
+    // Switch away to Product B while A is still in progress
+    useAppStore.getState().setActiveTab(URL_B, 'Product B');
+    expect(useAppStore.getState().investigation).toBeNull();
+
+    // No background polling for A while user is on B
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(pollCalls).toBe(0);
+
+    // Switch BACK to Product A -> immediately restores in-progress state & resumes polling
+    useAppStore.getState().setActiveTab(URL_A, 'Product A');
+    expect(useAppStore.getState().investigation?.id).toBe('inv-a');
+    expect(useAppStore.getState().investigation?.status).toBe('fetching_listing');
+
+    // Immediate resume poll runs at 0ms and fetches completed result
+    await vi.advanceTimersByTimeAsync(10);
+    expect(pollCalls).toBe(1);
+    expect(useAppStore.getState().investigation?.status).toBe('completed');
+  });
+
+  it('preserves progress when user switches tabs while initial Check POST is still in flight', async () => {
+    const deferredCreate = createDeferred<Response>();
+    const fetchSpy = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/investigations')) {
+        return deferredCreate.promise;
+      }
+      return Promise.resolve(
+        makeJsonResponse(
+          makeInvestigation('inv-a', URL_A, 'B0PRODA001', 'completed'),
+        ),
+      );
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    // Click Check on Product A, then immediately switch to B before POST responds
+    useAppStore.getState().setActiveTab(URL_A, 'Product A');
+    const reqA = useAppStore.getState().investigateCurrentProduct();
+    useAppStore.getState().setActiveTab(URL_B, 'Product B');
+    expect(useAppStore.getState().isSubmitting).toBe(false);
+
+    // Switch back to A while POST is STILL in flight -> shows submitting spinner
+    useAppStore.getState().setActiveTab(URL_A, 'Product A');
+    expect(useAppStore.getState().isSubmitting).toBe(true);
+
+    // Switch away to B again, and let POST resolve while on B
+    useAppStore.getState().setActiveTab(URL_B, 'Product B');
+    deferredCreate.resolve(
+      makeJsonResponse(
+        makeInvestigation('inv-a', URL_A, 'B0PRODA001', 'verifying_specs'),
+        202,
+      ),
+    );
+    await reqA;
+
+    // Product B must remain untouched
+    expect(useAppStore.getState().investigation).toBeNull();
+    expect(useAppStore.getState().isSubmitting).toBe(false);
+
+    // Return to Product A -> restores verifying_specs and immediately resumes polling to completed
+    useAppStore.getState().setActiveTab(URL_A, 'Product A');
+    expect(useAppStore.getState().investigation?.status).toBe('verifying_specs');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(useAppStore.getState().investigation?.status).toBe('completed');
   });
 });

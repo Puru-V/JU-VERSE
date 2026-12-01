@@ -63,6 +63,17 @@ let pollToken = 0;
 let investigationRequestToken = 0;
 let costRequestToken = 0;
 let compareRequestToken = 0;
+const productRequestTokens = new Map<string, number>();
+
+function nextProductRequestToken(productKey: string): number {
+  const next = (productRequestTokens.get(productKey) ?? 0) + 1;
+  productRequestTokens.set(productKey, next);
+  return next;
+}
+
+function getProductRequestToken(productKey: string): number {
+  return productRequestTokens.get(productKey) ?? 0;
+}
 
 function stopPolling() {
   pollToken += 1;
@@ -144,6 +155,7 @@ interface AppState {
 
   investigation: InvestigationResponse | null;
   investigationCache: Record<string, InvestigationResponse>;
+  submittingByKey: Record<string, boolean>;
   isSubmitting: boolean;
   isRecalculatingCosts: boolean;
   investigationError: string | null;
@@ -181,18 +193,40 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => {
-  const rememberCompletedInvestigation = (
+  const rememberInvestigation = (
     productKey: string,
     inv: InvestigationResponse,
   ) => {
-    if (!productKey || inv.status !== 'completed') return;
+    if (!productKey) return;
     const prev = get().investigationCache;
-    const nextRaw = { ...prev };
-    delete nextRaw[productKey];
-    nextRaw[productKey] = inv;
-    const next = pruneInvestigationCache(nextRaw);
-    set({ investigationCache: next });
-    void saveSessionInvestigationCache(next);
+    if (inv.status === 'completed' || isActiveStatus(inv.status)) {
+      const nextRaw = { ...prev };
+      delete nextRaw[productKey];
+      nextRaw[productKey] = inv;
+      const next = pruneInvestigationCache(nextRaw);
+      set({ investigationCache: next });
+      void saveSessionInvestigationCache(next);
+      return;
+    }
+    if (inv.status === 'failed' && prev[productKey] && isActiveStatus(prev[productKey].status)) {
+      const nextRaw = { ...prev };
+      delete nextRaw[productKey];
+      set({ investigationCache: nextRaw });
+      void saveSessionInvestigationCache(nextRaw);
+    }
+  };
+
+  const setKeySubmitting = (productKey: string, submitting: boolean) => {
+    if (!productKey) return;
+    set((state) => {
+      const next = { ...state.submittingByKey };
+      if (submitting) {
+        next[productKey] = true;
+      } else {
+        delete next[productKey];
+      }
+      return { submittingByKey: next };
+    });
   };
 
   const startPolling = (
@@ -200,9 +234,11 @@ export const useAppStore = create<AppState>((set, get) => {
     expectedProductKey: string,
     expectedInvToken: number,
     attempt = 0,
+    immediate = false,
   ) => {
     stopPolling();
     const token = pollToken;
+    const expectedKeyToken = getProductRequestToken(expectedProductKey);
 
     const isStalePoll = () =>
       token !== pollToken ||
@@ -221,6 +257,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
       try {
         const latest = await getInvestigation(get().backendUrl, investigationId);
+        // Always persist latest status for this product even if user switched tabs mid-poll
+        if (expectedKeyToken === getProductRequestToken(expectedProductKey)) {
+          rememberInvestigation(expectedProductKey, latest);
+        }
         if (isStalePoll()) return;
 
         const resolvedPin = latest.listing?.pincode ?? '';
@@ -228,7 +268,6 @@ export const useAppStore = create<AppState>((set, get) => {
           void get().autoFillDeliveryPincode(resolvedPin);
         }
 
-        rememberCompletedInvestigation(expectedProductKey, latest);
         set({
           investigation: latest,
           investigationError:
@@ -255,7 +294,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     pollTimerId = setTimeout(() => {
       void tick(attempt);
-    }, POLL_INTERVAL_MS);
+    }, immediate ? 0 : POLL_INTERVAL_MS);
   };
 
   return {
@@ -278,6 +317,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     investigation: null,
     investigationCache: {},
+    submittingByKey: {},
     isSubmitting: false,
     isRecalculatingCosts: false,
     investigationError: null,
@@ -317,6 +357,19 @@ export const useAppStore = create<AppState>((set, get) => {
         investigationCache: mergedCache,
         investigation: restoredInvestigation,
       });
+      if (
+        restoredInvestigation &&
+        currentState.investigation === null &&
+        isActiveStatus(restoredInvestigation.status)
+      ) {
+        startPolling(
+          restoredInvestigation.id,
+          currentKey,
+          investigationRequestToken,
+          0,
+          true,
+        );
+      }
       await get().checkBackendStatus();
     },
 
@@ -355,6 +408,9 @@ export const useAppStore = create<AppState>((set, get) => {
       const cachedInvestigation = parsedUrl.supported
         ? prevState.investigationCache[nextKey] ?? null
         : null;
+      const isNextSubmitting = Boolean(
+        parsedUrl.supported && prevState.submittingByKey[nextKey],
+      );
       set({
         activeTabUrl: url,
         activeTabTitle: title,
@@ -363,7 +419,7 @@ export const useAppStore = create<AppState>((set, get) => {
         detectedLat: null,
         detectedLng: null,
         investigation: cachedInvestigation,
-        isSubmitting: false,
+        isSubmitting: isNextSubmitting,
         isRecalculatingCosts: false,
         investigationError: null,
         ...(domainChanged
@@ -375,6 +431,15 @@ export const useAppStore = create<AppState>((set, get) => {
             }
           : {}),
       });
+      if (cachedInvestigation && isActiveStatus(cachedInvestigation.status)) {
+        startPolling(
+          cachedInvestigation.id,
+          nextKey,
+          investigationRequestToken,
+          0,
+          true,
+        );
+      }
     },
 
     setActiveSection: (section: NavSection) => {
@@ -497,8 +562,9 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       invalidateInvestigationRequests();
-      const reqToken = investigationRequestToken;
       const reqProductKey = getProductKey(parsedUrl, activeTabUrl);
+      const reqKeyToken = nextProductRequestToken(reqProductKey);
+      setKeySubmitting(reqProductKey, true);
       set({
         isSubmitting: true,
         isRecalculatingCosts: false,
@@ -517,17 +583,24 @@ export const useAppStore = create<AppState>((set, get) => {
           parsedUrl.requiresPincode && !hasValidPin ? detectedLat : null,
           parsedUrl.requiresPincode && !hasValidPin ? detectedLng : null,
         );
-        if (
-          reqToken !== investigationRequestToken ||
-          getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
-        ) {
+        if (reqKeyToken !== getProductRequestToken(reqProductKey)) {
           return;
         }
+        setKeySubmitting(reqProductKey, false);
+        // Save in-progress OR completed result to per-product cache even if the user switched tabs
+        rememberInvestigation(reqProductKey, result);
+
         const resolvedPin = result.listing?.pincode ?? '';
         if (resolvedPin && isValidPincode(resolvedPin) && !get().deliveryPincode) {
           void get().autoFillDeliveryPincode(resolvedPin);
         }
-        rememberCompletedInvestigation(reqProductKey, result);
+
+        // Only update visible UI and start polling if the user is currently viewing this product
+        if (
+          getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
+        ) {
+          return;
+        }
         set({
           isSubmitting: false,
           investigation: result,
@@ -539,11 +612,14 @@ export const useAppStore = create<AppState>((set, get) => {
         });
 
         if (isActiveStatus(result.status)) {
-          startPolling(result.id, reqProductKey, reqToken);
+          startPolling(result.id, reqProductKey, investigationRequestToken);
         }
       } catch (err) {
+        if (reqKeyToken !== getProductRequestToken(reqProductKey)) {
+          return;
+        }
+        setKeySubmitting(reqProductKey, false);
         if (
-          reqToken !== investigationRequestToken ||
           getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
         ) {
           return;
@@ -569,8 +645,9 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       invalidateInvestigationRequests();
-      const reqToken = investigationRequestToken;
       const reqProductKey = getProductKey(parsedUrl, activeTabUrl);
+      const reqKeyToken = nextProductRequestToken(reqProductKey);
+      setKeySubmitting(reqProductKey, true);
       set({
         isSubmitting: true,
         isRecalculatingCosts: false,
@@ -579,13 +656,16 @@ export const useAppStore = create<AppState>((set, get) => {
 
       try {
         const result = await retryInvestigation(backendUrl, investigation.id);
+        if (reqKeyToken !== getProductRequestToken(reqProductKey)) {
+          return;
+        }
+        setKeySubmitting(reqProductKey, false);
+        rememberInvestigation(reqProductKey, result);
         if (
-          reqToken !== investigationRequestToken ||
           getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
         ) {
           return;
         }
-        rememberCompletedInvestigation(reqProductKey, result);
         set({
           isSubmitting: false,
           investigation: result,
@@ -596,11 +676,14 @@ export const useAppStore = create<AppState>((set, get) => {
           backendState: 'online',
         });
         if (isActiveStatus(result.status)) {
-          startPolling(result.id, reqProductKey, reqToken);
+          startPolling(result.id, reqProductKey, investigationRequestToken);
         }
       } catch (err) {
+        if (reqKeyToken !== getProductRequestToken(reqProductKey)) {
+          return;
+        }
+        setKeySubmitting(reqProductKey, false);
         if (
-          reqToken !== investigationRequestToken ||
           getProductKey(get().parsedUrl, get().activeTabUrl) !== reqProductKey
         ) {
           return;
@@ -648,7 +731,7 @@ export const useAppStore = create<AppState>((set, get) => {
         ) {
           return;
         }
-        rememberCompletedInvestigation(reqProductKey, updated);
+        rememberInvestigation(reqProductKey, updated);
         set({
           investigation: updated,
           isRecalculatingCosts: false,
