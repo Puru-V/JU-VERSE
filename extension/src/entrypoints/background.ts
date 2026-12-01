@@ -3,7 +3,7 @@ export default defineBackground(() => {
     chrome.sidePanel
       .setPanelBehavior({ openPanelOnActionClick: true })
       .catch((error: unknown) => {
-        console.error('JU-VERSE: Failed to set side panel behavior', error);
+        console.error('Parakh360: Failed to set side panel behavior', error);
       });
   }
 });

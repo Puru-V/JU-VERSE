@@ -9,6 +9,7 @@ from app.main import create_app
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("APP_NAME", "Parakh360 API")
     monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setenv("SCRAPINGDOG_API_KEY", "")
     get_settings.cache_clear()

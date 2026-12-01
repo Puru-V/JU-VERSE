@@ -4,4 +4,4 @@ from sqlalchemy.orm import DeclarativeBase
 
 
 class Base(DeclarativeBase):
-    """Shared SQLAlchemy 2.0 declarative base for JU-VERSE models."""
+    """Shared SQLAlchemy 2.0 declarative base for Parakh360 models."""

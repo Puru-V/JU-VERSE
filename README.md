@@ -1,13 +1,13 @@
-# JU-VERSE
+# Parakh360
 
-AI-powered Chrome extension (Manifest V3 Side Panel) combining **SpecPolice** (verifying marketplace specifications against official manufacturer sources), **AfterBuy** (India-calibrated 1/3/5-year ownership cost modeling with usage presets), and **Compare** (same-category side-by-side decision view) on Amazon India (`amazon.in`) and Flipkart (`flipkart.com`).
+AI-powered pre-purchase intelligence Chrome extension (Manifest V3 Side Panel) combining **SpecPolice** (verifying marketplace specifications & packaged-food labels against official manufacturer sources), **AfterBuy** (India-calibrated 1/3/5-year ownership cost modeling with usage presets), **Trustified Lab Reports**, **Community Notes**, **Buyer Risk Alerts**, and **Compare** (same-category side-by-side decision view) across Amazon India (`amazon.in`), Flipkart (`flipkart.com`), Swiggy Instamart, and Blinkit.
 
 ## Architecture & Monorepo Structure
 
 Modular monolith: one Chrome extension, one FastAPI backend, one Supabase PostgreSQL database, and one shared investigation engine.
 
 ```text
-JU-VERSE/
+Parakh360/
 ├── extension/   # WXT + React + TypeScript + Tailwind + shadcn/ui + Zustand + Recharts
 ├── backend/     # Python 3.12 + FastAPI + SQLAlchemy 2.0 async + Psycopg 3 + Alembic + HTTPX
 ├── docs/        # Architecture and foundation notes
@@ -90,18 +90,18 @@ npm run build
 1. Open `chrome://extensions` in Chrome.
 2. Enable **Developer mode** (top right).
 3. Click **Load unpacked** and select `extension/.output/chrome-mv3`.
-4. Pin **JU-VERSE** to the Chrome toolbar and click its icon to open the side panel (`API Online` should appear in the header).
+4. Pin **Parakh360** to the Chrome toolbar and click its icon to open the side panel (`API online` should appear in the header).
 
 **Reload after code changes:**
 1. Re-run `npm run build` in `extension/`.
-2. Open `chrome://extensions` and click the **Reload (↻)** icon on the **JU-VERSE** card.
+2. Open `chrome://extensions` and click the **Reload (↻)** icon on the **Parakh360** card.
 3. Reopen or refresh the side panel.
 
 ---
 
 ## Short Demo Walkthrough
 
-1. **Investigate a product:** Open any supported Amazon India (`amazon.in/dp/...`) or Flipkart (`flipkart.com/.../p/...`) product page (e.g., a smartphone, laptop, or ink-tank printer) and click **Investigate Product** in the JU-VERSE side panel.
+1. **Investigate a product:** Open any supported Amazon India (`amazon.in/dp/...`), Flipkart (`flipkart.com/.../p/...`), Swiggy Instamart, or Blinkit product page and click **Check** in the Parakh360 side panel.
    - Re-investigating the same product within 24 hours reuses the saved database result instantly with zero Scrapingdog credits.
 2. **Review SpecPolice (`Specs` tab):** Inspect claim-by-claim verification (`Matched`, `Contradiction`, `Ambiguous`, `Unverified`) backed by official manufacturer links, internal listing contradictions, and hidden limitations (e.g., missing power adapter or manual duplex).
 3. **Explore AfterBuy (`Costs` tab):** Switch between **Light**, **Moderate**, and **Heavy** usage presets to recalculate 1-, 3-, and 5-year Indian ownership costs instantly (0 extra API calls) with transparent assumptions.

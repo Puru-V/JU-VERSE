@@ -18,7 +18,7 @@ describe('apiClient', () => {
       new Response(
         JSON.stringify({
           status: 'ok',
-          service: 'JU-VERSE API',
+          service: 'Parakh360 API',
           version: '0.1.0',
           timestamp: '2026-11-30T10:00:00Z',
         }),
@@ -35,7 +35,7 @@ describe('apiClient', () => {
       new Response(
         JSON.stringify({
           status: 'ok',
-          service: 'JU-VERSE API',
+          service: 'Parakh360 API',
           version: '0.1.0',
           environment: 'development',
           phase: 'phase-1-foundation',

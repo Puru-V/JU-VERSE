@@ -8,7 +8,7 @@ def test_health_endpoint(client: TestClient) -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
-    assert data["service"] == "JU-VERSE API"
+    assert data["service"] == "Parakh360 API"
     assert "timestamp" in data
 
 

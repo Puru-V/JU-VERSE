@@ -22,7 +22,7 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
-    app_name: str = Field(default="JU-VERSE API")
+    app_name: str = Field(default="Parakh360 API")
     app_version: str = Field(default="0.1.0")
     app_env: str = Field(default="development")
     host: str = Field(default="127.0.0.1")

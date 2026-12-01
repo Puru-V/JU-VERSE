@@ -1,4 +1,4 @@
-# JU-VERSE — Phase 0 & Phase 1 Foundation Notes
+# Parakh360 — Phase 0 & Phase 1 Foundation Notes
 
 ## Scope
 Phase 0 & Phase 1 establish the verified monorepo foundation:

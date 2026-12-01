@@ -1,7 +1,7 @@
-# JU-VERSE — Engineering & Agent Guidelines
+# Parakh360 — Engineering & Agent Guidelines
 
 ## Project Overview
-JU-VERSE is a single AI-powered Chrome extension combining:
+Parakh360 is a single AI-powered Chrome extension combining:
 - **SpecPolice**: Verifies marketplace product specifications against official manufacturer information.
 - **AfterBuy**: Estimates long-term ownership costs of products.
 - Supporting capabilities: intelligent usage presets, side-by-side product comparison, and intelligent investigation reuse.
