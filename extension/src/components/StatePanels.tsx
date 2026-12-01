@@ -600,26 +600,122 @@ export function ListingOverviewPanel({
     const mismatchNutrients = comparisons.filter(
       (c) => c.status === 'Mismatch found',
     ).length;
+    const hasOfficialLabelVerdict = Boolean(
+      food && food.verdict !== 'Unable to verify',
+    );
 
-    const foodClaimsHero = !food
-      ? "Couldn't verify"
-      : mismatchNutrients > 0
-        ? `${mismatchNutrients} mismatch${mismatchNutrients === 1 ? '' : 'es'}`
-        : matchedNutrients > 0
-          ? `${matchedNutrients} matched`
-          : food.verdict === 'Mismatch found'
-            ? 'Pack mismatch'
-            : "Couldn't verify";
+    // Extract real highlight from listing/food/lab data when official label wasn't accessible
+    const titleHighlightMatch = listing.title.match(
+      /\b(\d+\s*g\s*protein|0%\s*added\s*sugar|no\s+added\s+sugar|high\s+protein|zero\s+sugar|sugar\s*free|lactose\s*free|no\s+maida|no\s+palm\s+oil)\b/i,
+    );
+    const primaryClaim =
+      food?.nutrition_claims?.[0] ??
+      (titleHighlightMatch ? titleHighlightMatch[1] : null);
+    const brandFlavour = [food?.brand ?? listing.brand, food?.flavour]
+      .filter(Boolean)
+      .join(' · ');
 
-    const foodClaimsSubline = !food
-      ? 'Official label unavailable'
-      : mismatchNutrients > 0
-        ? `${matchedNutrients} matched · see label details`
-        : food.pack_size
-          ? `Pack ${food.pack_size}${food.missing_fields.length > 0 ? ` · ${food.missing_fields.length} unavailable` : ''}`
-          : food.missing_fields.length > 0
-            ? `${food.missing_fields.length} field${food.missing_fields.length === 1 ? '' : 's'} unavailable`
+    const tile2Meta = hasOfficialLabelVerdict ? 'Label check' : 'Pack snapshot';
+    const tile2Headline = hasOfficialLabelVerdict
+      ? food!.verdict
+      : primaryClaim ??
+        (brandFlavour || food?.pack_size || listing.brand || 'Pack profile');
+    const snapshotBits = [
+      brandFlavour || null,
+      food?.pack_size ? `Pack ${food.pack_size}` : null,
+      food?.allergen_claims?.length
+        ? `Allergens: ${food.allergen_claims.slice(0, 2).join(', ')}`
+        : null,
+      lab?.macro_highlights?.[0] ?? null,
+      food?.nutrition_claims && food.nutrition_claims.length > 1
+        ? food.nutrition_claims.slice(1, 3).join(' · ')
+        : null,
+    ].filter((bit): bit is string => Boolean(bit));
+    const tile2Body = hasOfficialLabelVerdict
+      ? food!.summary
+      : snapshotBits.length > 0
+        ? snapshotBits.slice(0, 3).join(' · ')
+        : listing.highlights[0] ?? 'Listing pack and nutrition details extracted.';
+    const tile2Action = hasOfficialLabelVerdict ? 'Inspect label' : 'Pack details';
+
+    // Tile 3 (Parakh Navy): verified claims if official label matched, otherwise real lab/nutrition/pack metric
+    const labPassedCount = (lab?.test_summary ?? []).filter(
+      (t) => t.status === 'pass',
+    ).length;
+    const labTotalCount = (lab?.test_summary ?? []).length;
+    const listedProtein = comparisons.find(
+      (c) => /protein/i.test(c.nutrient) && c.listing_value,
+    );
+    const listedEnergy = comparisons.find(
+      (c) => /energy|calor/i.test(c.nutrient) && c.listing_value,
+    );
+
+    let tile3Meta = 'Claims checked';
+    let tile3Hero = '';
+    let tile3Subline = '';
+    let tile3Action = 'Review claims';
+    let tile3Click = onOpenSpecs;
+
+    if (
+      mismatchNutrients > 0 ||
+      matchedNutrients > 0 ||
+      food?.verdict === 'Mismatch found'
+    ) {
+      tile3Hero =
+        mismatchNutrients > 0
+          ? `${mismatchNutrients} mismatch${mismatchNutrients === 1 ? '' : 'es'}`
+          : matchedNutrients > 0
+            ? `${matchedNutrients} matched`
+            : 'Pack mismatch';
+      tile3Subline =
+        mismatchNutrients > 0
+          ? `${matchedNutrients} matched · see label details`
+          : food?.pack_size
+            ? `Pack ${food.pack_size}`
             : 'Checked against official label';
+    } else if (labTotalCount > 0) {
+      tile3Meta = 'Lab checks';
+      tile3Hero = `${labPassedCount}/${labTotalCount} passed`;
+      tile3Subline = (lab?.test_summary ?? [])
+        .slice(0, 2)
+        .map((t) => t.name)
+        .join(' · ');
+      tile3Action = 'View lab report';
+      tile3Click = onOpenLabReport ?? onOpenSpecs;
+    } else if (listedProtein?.listing_value) {
+      tile3Meta = 'Listed protein';
+      tile3Hero = listedProtein.listing_value;
+      tile3Subline = food?.pack_size
+        ? `Pack ${food.pack_size} · from listing`
+        : 'Listed nutrition facts';
+      tile3Action = 'Pack details';
+    } else if (listedEnergy?.listing_value) {
+      tile3Meta = 'Listed energy';
+      tile3Hero = listedEnergy.listing_value;
+      tile3Subline = food?.pack_size
+        ? `Pack ${food.pack_size} · from listing`
+        : 'Listed nutrition facts';
+      tile3Action = 'Pack details';
+    } else if (food?.pack_size) {
+      tile3Meta = 'Pack size';
+      tile3Hero = food.pack_size;
+      tile3Subline =
+        food.price_per_100_unit_label ??
+        (brandFlavour || 'Listed on quick-commerce');
+      tile3Action = 'Pack details';
+    } else if (listing.price_inr !== null) {
+      tile3Meta = 'Listing price';
+      tile3Hero = formatInrCurrency(listing.price_inr);
+      tile3Subline = brandFlavour || 'Current listing price';
+      tile3Action = 'Pack details';
+    } else {
+      tile3Meta = 'Pack profile';
+      tile3Hero = food?.brand ?? listing.brand ?? 'Listed';
+      tile3Subline =
+        food?.flavour ??
+        `${Math.max(specEntries.length, 1)} listing detail${specEntries.length === 1 ? '' : 's'}`;
+      tile3Action = 'Pack details';
+    }
 
     return (
       <div className="space-y-2.5">
@@ -630,7 +726,7 @@ export function ListingOverviewPanel({
           />
         )}
 
-        {/* 2×2 Bento Grid for Packaged Food — Error Checking FIRST, Lab Report secondary */}
+        {/* 2×2 Bento Grid for Packaged Food */}
         <div className="jv-tiles">
           <ProductImageTile
             imageUrl={listing.image_url}
@@ -638,19 +734,17 @@ export function ListingOverviewPanel({
             category="packaged_food"
           />
 
-          {/* Tile 2 (Primary): Error / Label Check FIRST */}
+          {/* Tile 2 (Primary): Label check (when verified) or Pack Snapshot (real listing/lab highlights) */}
           <div className="jv-tile border border-[#DFE4EC] bg-white flex flex-col justify-between">
             <div>
               <span className="jv-meta font-semibold text-[#E86F12]">
-                Label check
+                {tile2Meta}
               </span>
               <h2 className="jv-finding-title mt-2.5 mb-1.5 text-[#111827]">
-                {food ? food.verdict : "Couldn't verify"}
+                {tile2Headline}
               </h2>
               <p className="text-[12px] leading-snug text-[#526071] line-clamp-3">
-                {food
-                  ? food.summary
-                  : 'Official manufacturer nutrition label could not be verified.'}
+                {tile2Body}
               </p>
             </div>
             {onOpenSpecs && (
@@ -659,35 +753,35 @@ export function ListingOverviewPanel({
                 onClick={onOpenSpecs}
                 className="mt-2 self-start py-0.5 text-[12px] font-semibold text-[#0D2B4E] underline underline-offset-3 hover:text-[#E86F12]"
               >
-                Inspect label
+                {tile2Action}
               </button>
             )}
           </div>
 
-          {/* Tile 3: Claims Checked Summary (Parakh Navy #0D2B4E) */}
+          {/* Tile 3: Claims Checked or Real Lab/Nutrition/Pack Highlight (Parakh Navy #0D2B4E) */}
           <div
-            onClick={onOpenSpecs}
+            onClick={tile3Click}
             className="jv-tile bg-[#0D2B4E] flex flex-col justify-between cursor-pointer transition-colors hover:bg-[#133863]"
           >
             <div>
-              <span className="jv-meta text-[#B4CBE3]">Claims checked</span>
+              <span className="jv-meta text-[#B4CBE3]">{tile3Meta}</span>
               <strong className="jv-hero-figure mt-2 block text-white">
-                {foodClaimsHero}
+                {tile3Hero}
               </strong>
-              <p className="mt-1.5 text-[12px] leading-snug text-[#CBDCEB]">
-                {foodClaimsSubline}
+              <p className="mt-1.5 text-[12px] leading-snug text-[#CBDCEB] line-clamp-2">
+                {tile3Subline}
               </p>
             </div>
-            {onOpenSpecs && (
+            {tile3Click && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onOpenSpecs();
+                  tile3Click();
                 }}
                 className="mt-2 self-start py-0.5 text-[12px] font-semibold text-[#FDBA74] underline underline-offset-3 hover:text-white"
               >
-                Review claims
+                {tile3Action}
               </button>
             )}
           </div>
@@ -1199,128 +1293,176 @@ export function SpecPolicePanel({
         </div>
       )}
 
-      {/* Packaged Food Manufacturer Label Check */}
-      {specResult.food_check && (
-        <div className="jv-box space-y-3 text-[12px]">
-          <div className="flex items-center justify-between gap-2">
-            <span className="jv-meta font-semibold text-[#0D2B4E]">
-              Manufacturer label check
-            </span>
-            <Badge
-              variant={foodVerdictBadgeVariant(specResult.food_check.verdict)}
-            >
-              {specResult.food_check.verdict}
-            </Badge>
-          </div>
+      {/* Packaged Food Pack & Label Profile */}
+      {specResult.food_check && (() => {
+        const fc = specResult.food_check;
+        const hasVerifiedLabel = fc.verdict !== 'Unable to verify';
+        const profileRows = (
+          [
+            ['Brand', fc.brand],
+            ['Flavour', fc.flavour],
+            [
+              'Pack size',
+              fc.pack_size_match === 'mismatch' && fc.official_pack_size
+                ? `${fc.pack_size ?? 'Listed'} (Official: ${fc.official_pack_size})`
+                : fc.pack_size,
+            ],
+            [
+              'Unit value',
+              fc.price_per_100_unit_label ?? null,
+            ],
+            [
+              'Protein value',
+              fc.price_per_gram_protein_inr != null
+                ? `₹${fc.price_per_gram_protein_inr.toFixed(2)} / g protein`
+                : null,
+            ],
+            [
+              'Claims on pack',
+              fc.nutrition_claims.length > 0
+                ? fc.nutrition_claims.slice(0, 4).join(', ')
+                : null,
+            ],
+            [
+              'Allergens',
+              fc.allergen_claims.length > 0
+                ? fc.allergen_claims.join(', ')
+                : null,
+            ],
+            ['Barcode', fc.barcode],
+            ['Batch no.', fc.batch_number],
+            [
+              'Nutrition source',
+              fc.nutrition_source === 'product_api'
+                ? 'Listing API'
+                : fc.nutrition_source === 'listing_nutrition_section'
+                  ? 'Listing nutrition section'
+                  : null,
+            ],
+          ] as Array<[string, string | null | undefined]>
+        ).filter((entry): entry is [string, string] => Boolean(entry[1]));
 
-          <ExpandableText
-            text={specResult.food_check.summary}
-            maxLines={3}
-            className="text-[13px] leading-snug text-[#111827]"
-          />
+        return (
+          <div className="jv-box space-y-3 text-[12px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="jv-meta font-semibold text-[#0D2B4E]">
+                {hasVerifiedLabel
+                  ? 'Manufacturer label check'
+                  : 'Pack & nutrition profile'}
+              </span>
+              {hasVerifiedLabel ? (
+                <Badge variant={foodVerdictBadgeVariant(fc.verdict)}>
+                  {fc.verdict}
+                </Badge>
+              ) : (
+                <Badge variant="secondary">
+                  {specResult.lab_evidence ? 'Listing + Lab' : 'Listing data'}
+                </Badge>
+              )}
+            </div>
 
-          <dl className="divide-y divide-[#E6EBF2] rounded-[8px] border border-[#DFE4EC] bg-[#F6F7F9] px-3 py-1">
-            {[
-              ['Brand', specResult.food_check.brand ?? 'Unavailable'],
-              ['Flavour', specResult.food_check.flavour ?? 'Unavailable'],
-              [
-                'Pack size',
-                specResult.food_check.pack_size_match === 'mismatch' &&
-                specResult.food_check.official_pack_size
-                  ? `${specResult.food_check.pack_size ?? 'Unavailable'} (Official: ${specResult.food_check.official_pack_size})`
-                  : specResult.food_check.pack_size ?? 'Unavailable',
-              ],
-              ['Barcode', specResult.food_check.barcode ?? 'Unavailable'],
-              ['Batch no.', specResult.food_check.batch_number ?? 'Unavailable'],
-              [
-                'Allergens',
-                specResult.food_check.allergen_claims.length > 0
-                  ? specResult.food_check.allergen_claims.join(', ')
-                  : 'Unavailable',
-              ],
-              [
-                'Nutrition source',
-                specResult.food_check.nutrition_source === 'product_api'
-                  ? 'Listing API'
-                  : specResult.food_check.nutrition_source ===
-                      'listing_nutrition_section'
-                    ? 'Listing nutrition section'
-                    : 'Unavailable',
-              ],
-            ].map(([label, val]) => (
-              <div
-                key={label}
-                className="flex items-baseline justify-between gap-3 py-1.5"
-              >
-                <dt className="text-[#526071] shrink-0">{label}</dt>
-                <dd
-                  className={`text-right break-words font-medium ${
-                    label === 'Pack size' &&
-                    specResult.food_check?.pack_size_match === 'mismatch'
-                      ? 'font-semibold text-[#B91C1C]'
-                      : 'text-[#111827]'
-                  }`}
-                >
-                  {val}
-                </dd>
-              </div>
-            ))}
-          </dl>
+            {hasVerifiedLabel && (
+              <ExpandableText
+                text={fc.summary}
+                maxLines={3}
+                className="text-[13px] leading-snug text-[#111827]"
+              />
+            )}
 
-          {specResult.food_check.comparisons.length > 0 && (
-            <div className="space-y-2">
-              <div className="jv-meta">Nutrition comparison (normalized)</div>
-              {specResult.food_check.comparisons.map((row, idx) => (
-                <div
-                  key={`${row.nutrient}-${idx}`}
-                  className="rounded-[8px] border border-[#DFE4EC] bg-[#F6F7F9] p-3 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#111827] text-[13px]">
-                      {row.nutrient}
-                    </span>
-                    <Badge variant={foodVerdictBadgeVariant(row.status)}>
-                      {row.status}
-                    </Badge>
+            {profileRows.length > 0 && (
+              <dl className="divide-y divide-[#E6EBF2] rounded-[8px] border border-[#DFE4EC] bg-[#F6F7F9] px-3 py-1">
+                {profileRows.map(([label, val]) => (
+                  <div
+                    key={label}
+                    className="flex items-baseline justify-between gap-3 py-1.5"
+                  >
+                    <dt className="text-[#526071] shrink-0">{label}</dt>
+                    <dd
+                      className={`text-right break-words font-medium ${
+                        label === 'Pack size' && fc.pack_size_match === 'mismatch'
+                          ? 'font-semibold text-[#B91C1C]'
+                          : 'text-[#111827]'
+                      }`}
+                    >
+                      {val}
+                    </dd>
                   </div>
-                  <div className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-0.5 text-[12px]">
-                    <span className="text-[#526071]">Listing:</span>
-                    <span className="text-[#111827] font-medium">
-                      {row.listing_value ?? 'Unavailable'}
-                    </span>
-                    <span className="text-[#526071]">Official:</span>
-                    <span className="text-[#111827] font-medium">
-                      {row.official_value ?? "Couldn't verify"}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#526071]">{row.explanation}</p>
+                ))}
+              </dl>
+            )}
+
+            {fc.comparisons.length > 0 && (
+              <div className="space-y-2">
+                <div className="jv-meta">
+                  {hasVerifiedLabel
+                    ? 'Nutrition comparison (normalized)'
+                    : 'Listed nutrition facts'}
                 </div>
-              ))}
-            </div>
-          )}
+                {fc.comparisons.map((row, idx) => (
+                  <div
+                    key={`${row.nutrient}-${idx}`}
+                    className="rounded-[8px] border border-[#DFE4EC] bg-[#F6F7F9] p-3 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#111827] text-[13px]">
+                        {row.nutrient}
+                      </span>
+                      {hasVerifiedLabel && (
+                        <Badge variant={foodVerdictBadgeVariant(row.status)}>
+                          {row.status}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-0.5 text-[12px]">
+                      <span className="text-[#526071]">Listing:</span>
+                      <span className="text-[#111827] font-medium">
+                        {row.listing_value ?? 'Not listed'}
+                      </span>
+                      {row.official_value && (
+                        <>
+                          <span className="text-[#526071]">Official:</span>
+                          <span className="text-[#111827] font-medium">
+                            {row.official_value}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {hasVerifiedLabel && (
+                      <p className="text-[11px] text-[#526071]">
+                        {row.explanation}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
 
-          {specResult.food_check.missing_fields.length > 0 && (
-            <p className="text-[11px] text-[#526071]">
-              Unavailable fields:{' '}
-              {specResult.food_check.missing_fields.join(', ')}.
-            </p>
-          )}
+            {!hasVerifiedLabel && (
+              <p className="text-[11px] text-[#526071]">
+                Showing extracted listing details
+                {specResult.lab_evidence
+                  ? ` alongside linked ${specResult.lab_evidence.source_name} lab test results`
+                  : ''}
+                . Official brand label page was not directly accessible.
+              </p>
+            )}
 
-          {specResult.food_check.official_label_url && (
-            <div className="border-t border-[#E6EBF2] pt-2">
-              <a
-                href={specResult.food_check.official_label_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#0D2B4E] underline underline-offset-3 hover:text-[#E86F12]"
-              >
-                <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0" />
-                Open official manufacturer label
-              </a>
-            </div>
-          )}
-        </div>
-      )}
+            {fc.official_label_url && (
+              <div className="border-t border-[#E6EBF2] pt-2">
+                <a
+                  href={fc.official_label_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#0D2B4E] underline underline-offset-3 hover:text-[#E86F12]"
+                >
+                  <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0" />
+                  Open official manufacturer label
+                </a>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Specification Claims (Electronics / Appliances) */}
       {!specResult.food_check && (
