@@ -4,16 +4,16 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#67A3D4] focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
+  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E86F12] focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
   {
     variants: {
       variant: {
         default:
-          'bg-[#9BC3DD] text-[#0D1726] hover:bg-[#B2D3E8] active:bg-[#88B5D3]',
+          'bg-[#E86F12] text-white hover:bg-[#CF5E0A] active:bg-[#B85207]',
         outline:
-          'border border-[#44474A] bg-[#242629] text-[#F4F6F8] hover:bg-[#2E3136] font-medium',
+          'border border-[#CBD5E1] bg-white text-[#0D2B4E] hover:bg-[#EEF2F7] font-medium',
         ghost:
-          'text-[#BAC3CD] hover:bg-[#242629] hover:text-[#F4F6F8] font-medium',
+          'text-[#526071] hover:bg-[#E6EDF5] hover:text-[#0D2B4E] font-medium',
       },
       size: {
         default: 'h-9 px-4 py-2',

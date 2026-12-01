@@ -66,12 +66,14 @@ export function TabStatusBar() {
   return (
     <section
       aria-label="Current product"
-      className="bg-[#18191A] px-3.5 pt-2 pb-1.5 space-y-1.5"
+      className="bg-[#F6F7F9] px-3.5 pt-2 pb-1.5 space-y-1.5"
     >
       {/* Compact Top Meta + Action Row */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span className="jv-meta text-[10px]">{marketplaceMeta}</span>
+          <span className="jv-meta text-[10px] font-semibold text-[#0D2B4E]">
+            {marketplaceMeta}
+          </span>
           {investigation?.reused && (
             <Badge variant="accent" className="text-[10px] py-0">
               Saved
@@ -81,12 +83,12 @@ export function TabStatusBar() {
             <button
               type="button"
               onClick={() => setEditingLocation((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-[4px] border border-[#35393C] bg-[#242629] px-1.5 py-0.5 text-[10px] text-[#BAC3CD] hover:text-[#F4F6F8]"
+              className="inline-flex items-center gap-1 rounded-[4px] border border-[#D8DFE9] bg-white px-1.5 py-0.5 text-[10px] text-[#334155] hover:border-[#0D2B4E]/40"
               title="Change delivery PIN code"
             >
-              <MapPin aria-hidden="true" className="h-2.5 w-2.5 text-[#9BC3DD]" />
+              <MapPin aria-hidden="true" className="h-2.5 w-2.5 text-[#E86F12]" />
               <span>{hasValidPin ? deliveryPincode : 'Page loc'}</span>
-              <span className="text-[#9BC3DD] underline">
+              <span className="text-[#0D2B4E] font-semibold underline">
                 {editingLocation ? 'Hide' : 'Edit'}
               </span>
             </button>
@@ -96,7 +98,7 @@ export function TabStatusBar() {
               type="button"
               aria-expanded={detailsOpen}
               onClick={() => setDetailsOpen((open) => !open)}
-              className="inline-flex items-center gap-0.5 text-[10px] text-[#BAC3CD] hover:text-[#F4F6F8]"
+              className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#526071] hover:text-[#0D2B4E]"
               title="Show listing ID and URL"
             >
               <span>Details</span>
@@ -143,7 +145,7 @@ export function TabStatusBar() {
       {/* Compact Product Title + Listing Price Row */}
       <div className="flex items-baseline justify-between gap-2.5">
         <h1
-          className="text-[17px] leading-[1.2] font-semibold tracking-[-0.03em] text-[#F4F6F8] break-words line-clamp-1 min-w-0 flex-1"
+          className="text-[17px] leading-[1.2] font-semibold tracking-[-0.03em] text-[#111827] break-words line-clamp-1 min-w-0 flex-1"
           title={heroTitle}
         >
           {heroTitle}
@@ -152,11 +154,11 @@ export function TabStatusBar() {
         {listing && (
           <div className="shrink-0 text-right">
             {listing.price_inr !== null && listing.price_inr > 0 ? (
-              <strong className="text-[15px] font-semibold tabular-nums text-[#9BC3DD]">
+              <strong className="text-[15px] font-bold tabular-nums text-[#0D2B4E]">
                 {formatListingPrice(listing.price_inr)}
               </strong>
             ) : (
-              <span className="jv-meta text-[10px] text-[#FDE08D]">
+              <span className="jv-meta text-[10px] font-semibold text-[#B45309]">
                 No price
               </span>
             )}
@@ -166,11 +168,11 @@ export function TabStatusBar() {
 
       {/* Inline PIN input only when user clicks Edit or no page location detected */}
       {showPinEditor && (
-        <div className="flex items-center gap-2 rounded-[7px] border border-[#343638] bg-[#242629] px-2 py-1">
-          <MapPin aria-hidden="true" className="h-3 w-3 shrink-0 text-[#9BC3DD]" />
+        <div className="flex items-center gap-2 rounded-[7px] border border-[#D8DFE9] bg-white px-2 py-1">
+          <MapPin aria-hidden="true" className="h-3 w-3 shrink-0 text-[#E86F12]" />
           <label
             htmlFor="delivery-pincode"
-            className="jv-meta text-[10px] shrink-0 text-[#BAC3CD]"
+            className="jv-meta text-[10px] shrink-0 text-[#526071]"
           >
             PIN
           </label>
@@ -188,29 +190,31 @@ export function TabStatusBar() {
             <button
               type="button"
               onClick={() => setEditingLocation(false)}
-              className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[#9BC3DD] hover:bg-[#29364B]"
+              className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-[#0D2B4E] hover:bg-[#EEF2F7]"
             >
               Done
             </button>
           ) : (
-            <span className="shrink-0 text-[10px] text-[#FDE08D]">6 digits</span>
+            <span className="shrink-0 text-[10px] font-medium text-[#B45309]">
+              6 digits
+            </span>
           )}
         </div>
       )}
 
       {/* Secondary Listing Details (collapsed by default) */}
       {detailsOpen && parsedUrl.supported && (
-        <dl className="rounded-[7px] border border-[#343638] bg-[#242629] px-2.5 py-1.5 text-[11px] space-y-1">
+        <dl className="rounded-[7px] border border-[#DFE4EC] bg-white px-2.5 py-1.5 text-[11px] space-y-1">
           <div className="flex items-center justify-between gap-2">
             <dt className="jv-meta text-[10px] shrink-0">Product ID</dt>
-            <dd className="jv-mono truncate text-[#F4F6F8]">
+            <dd className="jv-mono truncate text-[#111827]">
               {parsedUrl.productId}
             </dd>
           </div>
           <div className="space-y-0.5">
             <dt className="jv-meta text-[10px]">Listing URL</dt>
             <dd
-              className="jv-mono truncate text-[10px] text-[#BAC3CD]"
+              className="jv-mono truncate text-[10px] text-[#526071]"
               title={parsedUrl.originalUrl}
             >
               {parsedUrl.originalUrl}

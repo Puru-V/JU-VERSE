@@ -47,10 +47,10 @@ export function CostsPanel({
 
   return (
     <div className="space-y-2.5 text-[13px]">
-      {/* Primary 3-Year Estimate Box (matching juverse-blue.html Costs card) */}
+      {/* Primary 3-Year Estimate Box */}
       <div className="jv-box space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className="jv-meta whitespace-nowrap">
+          <span className="jv-meta whitespace-nowrap font-semibold text-[#0D2B4E]">
             {hasUpfrontPrice
               ? 'Estimated 3-year total'
               : 'Estimated 3-year running'}
@@ -63,22 +63,22 @@ export function CostsPanel({
 
         <div
           aria-live="polite"
-          className="pt-1 pb-1 text-[33px] font-medium leading-none tracking-[-0.05em] tabular-nums text-[#F4F6F8]"
+          className="pt-1 pb-1 text-[32px] font-bold leading-none tracking-[-0.045em] tabular-nums text-[#0D2B4E]"
         >
           {formatInrCurrency(effective.year_3_total_inr)}
         </div>
 
         {isAdjusted && (
-          <p className="text-[12px] text-[#9BC3DD]">
+          <p className="text-[12px] font-medium text-[#0D2B4E]">
             Saved base total: {formatInrCurrency(base.year_3_total_inr)} ·
             Excludes {formatInrCurrency(adjustedView.excluded3YrInr)} adapter
           </p>
         )}
 
         <div className="pt-1">
-          <div className="flex items-center justify-between gap-3 border-b border-[#44474A] py-2.5 text-[14px]">
-            <span className="text-[#BAC3CD]">Listing price</span>
-            <b className="font-[550] tabular-nums text-[#F4F6F8] text-right">
+          <div className="flex items-center justify-between gap-3 border-b border-[#E6EBF2] py-2.5 text-[14px]">
+            <span className="text-[#526071]">Listing price</span>
+            <b className="font-semibold tabular-nums text-[#111827] text-right">
               {hasUpfrontPrice
                 ? formatListingPrice(effective.upfront_price_inr)
                 : 'Price unavailable'}
@@ -86,9 +86,9 @@ export function CostsPanel({
           </div>
 
           {adapterLine && (
-            <div className="flex items-center justify-between gap-3 border-b border-[#44474A] py-2.5 text-[14px]">
-              <span className="text-[#BAC3CD]">Power adapter</span>
-              <b className="font-[550] tabular-nums text-[#F4F6F8] text-right">
+            <div className="flex items-center justify-between gap-3 border-b border-[#E6EBF2] py-2.5 text-[14px]">
+              <span className="text-[#526071]">Power adapter</span>
+              <b className="font-semibold tabular-nums text-[#111827] text-right">
                 {isAdjusted
                   ? '₹0'
                   : formatInrCurrency(adapterLine.year_3_inr)}
@@ -96,43 +96,43 @@ export function CostsPanel({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-3 border-b border-[#44474A] py-2.5 text-[14px]">
-            <span className="text-[#BAC3CD]">Other estimated costs (3 yr)</span>
-            <b className="font-[550] tabular-nums text-[#F4F6F8] text-right">
+          <div className="flex items-center justify-between gap-3 border-b border-[#E6EBF2] py-2.5 text-[14px]">
+            <span className="text-[#526071]">Other estimated costs (3 yr)</span>
+            <b className="font-semibold tabular-nums text-[#111827] text-right">
               {formatInrCurrency(barSegments.otherInr)}
             </b>
           </div>
 
           <div className="flex items-center justify-between gap-3 py-2.5 text-[13px]">
-            <span className="text-[#BAC3CD]">
+            <span className="text-[#526071]">
               1-yr:{' '}
-              <b className="font-[550] tabular-nums text-[#F4F6F8]">
+              <b className="font-semibold tabular-nums text-[#111827]">
                 {formatInrCurrency(effective.year_1_total_inr)}
               </b>
               {' · '}5-yr:{' '}
-              <b className="font-[550] tabular-nums text-[#F4F6F8]">
+              <b className="font-semibold tabular-nums text-[#111827]">
                 {formatInrCurrency(effective.year_5_total_inr)}
               </b>
             </span>
-            <b className="font-[550] tabular-nums text-[#9BC3DD] text-right">
+            <b className="font-semibold tabular-nums text-[#E86F12] text-right">
               {formatInrCurrency(effective.monthly_effective_3yr_inr)}/mo
             </b>
           </div>
         </div>
 
-        {/* Personal adapter estimate checkbox — ONLY when a single identifiable adapter line exists */}
+        {/* Personal adapter estimate checkbox */}
         {adapterLine && (
-          <div className="border-t border-[#44474A] pt-3 space-y-1">
-            <label className="flex items-center gap-2 text-[14px] text-[#F4F6F8] cursor-pointer">
+          <div className="border-t border-[#E6EBF2] pt-3 space-y-1">
+            <label className="flex items-center gap-2 text-[14px] font-medium text-[#111827] cursor-pointer">
               <input
                 type="checkbox"
                 checked={isAdjusted}
                 onChange={(e) => onToggleOwnedAdapter(e.target.checked)}
-                className="h-4 w-4 rounded accent-[#67A3D4]"
+                className="h-4 w-4 rounded accent-[#E86F12]"
               />
               <span>I already own a compatible adapter</span>
             </label>
-            <p className="text-[11px] text-[#BAC3CD]">
+            <p className="text-[11px] text-[#526071]">
               Personal estimate only — subtracts{' '}
               {formatInrCurrency(adapterLine.year_3_inr)} locally while keeping
               the saved report intact.
@@ -140,7 +140,7 @@ export function CostsPanel({
           </div>
         )}
 
-        <p className="pt-2 text-[12px] leading-snug text-[#BAC3CD]">
+        <p className="pt-2 text-[12px] leading-snug text-[#526071]">
           {effective.cost_driver_summary}
         </p>
       </div>
@@ -150,14 +150,18 @@ export function CostsPanel({
         <div className="flex items-center justify-between gap-2">
           <span className="jv-meta">Usage preset</span>
           {isUpdating && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-[#9BC3DD]">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#E86F12]">
               <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />
               Recalculating...
             </span>
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Usage presets">
+        <div
+          className="grid grid-cols-3 gap-1.5"
+          role="group"
+          aria-label="Usage presets"
+        >
           {effective.available_presets.map((preset) => {
             const active = preset.id === effective.selected_preset;
             return (
@@ -169,8 +173,8 @@ export function CostsPanel({
                 onClick={() => onSelectPreset(preset.id)}
                 className={`rounded-[7px] border px-2 py-1.5 text-[12px] font-medium transition-colors ${
                   active
-                    ? 'border-[#9BC3DD] bg-[#9BC3DD] text-[#0D1726] font-semibold'
-                    : 'border-[#44474A] bg-[#18191A] text-[#BAC3CD] hover:text-[#F4F6F8] hover:border-[#67A3D4]/60'
+                    ? 'border-[#0D2B4E] bg-[#0D2B4E] text-white font-semibold'
+                    : 'border-[#D8DFE9] bg-[#F6F7F9] text-[#526071] hover:text-[#0D2B4E] hover:border-[#0D2B4E]/40'
                 }`}
               >
                 {preset.label}
@@ -180,7 +184,7 @@ export function CostsPanel({
         </div>
 
         {activePreset && (
-          <p className="text-[12px] text-[#BAC3CD]">{activePreset.description}</p>
+          <p className="text-[12px] text-[#526071]">{activePreset.description}</p>
         )}
       </div>
 
@@ -188,18 +192,18 @@ export function CostsPanel({
       <div className="jv-box space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="jv-meta">5-year cumulative projection</span>
-          <div className="flex items-center gap-2.5 text-[11px] text-[#BAC3CD]">
+          <div className="flex items-center gap-2.5 text-[11px] text-[#526071]">
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className="h-2 w-2 rounded-[2px] bg-[#67A3D4]"
+                className="h-2 w-2 rounded-[2px] bg-[#0D2B4E]"
               />
               Upfront
             </span>
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className="h-2 w-2 rounded-[2px] bg-[#3A5268]"
+                className="h-2 w-2 rounded-[2px] bg-[#E86F12]"
               />
               Ongoing
             </span>
@@ -214,13 +218,13 @@ export function CostsPanel({
             >
               <XAxis
                 dataKey="label"
-                tick={{ fontSize: 10, fill: '#BAC3CD' }}
-                axisLine={{ stroke: '#343638' }}
+                tick={{ fontSize: 10, fill: '#526071' }}
+                axisLine={{ stroke: '#DFE4EC' }}
                 tickLine={false}
               />
               <YAxis
                 tickFormatter={formatCompactInr}
-                tick={{ fontSize: 10, fill: '#BAC3CD' }}
+                tick={{ fontSize: 10, fill: '#526071' }}
                 axisLine={false}
                 tickLine={false}
                 width={48}
@@ -231,19 +235,19 @@ export function CostsPanel({
                   name === 'upfront_inr' ? 'Upfront' : 'Cumulative ongoing',
                 ]}
                 contentStyle={{
-                  backgroundColor: '#18191A',
-                  border: '1px solid #44474A',
+                  backgroundColor: '#131A24',
+                  border: '1px solid #0D2B4E',
                   borderRadius: '8px',
                   fontSize: '12px',
-                  color: '#F4F6F8',
+                  color: '#FFFFFF',
                 }}
-                labelStyle={{ color: '#9BC3DD', marginBottom: '2px' }}
+                labelStyle={{ color: '#F59B4C', marginBottom: '2px' }}
               />
-              <Bar dataKey="upfront_inr" stackId="tco" fill="#67A3D4" />
+              <Bar dataKey="upfront_inr" stackId="tco" fill="#0D2B4E" />
               <Bar
                 dataKey="ongoing_inr"
                 stackId="tco"
-                fill="#3A5268"
+                fill="#E86F12"
                 radius={[3, 3, 0, 0]}
               />
             </BarChart>
@@ -254,20 +258,18 @@ export function CostsPanel({
       {/* Cost Breakdown Line Items */}
       <div className="jv-box space-y-2">
         <h2 className="jv-meta">Cost breakdown (INR)</h2>
-        <div className="divide-y divide-[#44474A]">
+        <div className="divide-y divide-[#E6EBF2]">
           {effective.breakdown.map((item, idx) => {
             const isExcludedLine = isAdjusted && idx === adapterIndex;
             const baseItem = base.breakdown[idx];
             return (
               <div key={`${item.label}-${idx}`} className="py-2.5 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-[#F4F6F8] text-[13px]">
+                  <span className="font-semibold text-[#111827] text-[13px]">
                     {item.label}
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
-                    {isExcludedLine && (
-                      <Badge variant="accent">Excluded</Badge>
-                    )}
+                    {isExcludedLine && <Badge variant="accent">Excluded</Badge>}
                     <Badge
                       variant={
                         item.source_type === 'specpolice_finding'
@@ -279,12 +281,12 @@ export function CostsPanel({
                     </Badge>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-1 text-[11px] text-[#BAC3CD] jv-mono tabular-nums">
+                <div className="grid grid-cols-3 gap-1 text-[11px] text-[#526071] jv-mono tabular-nums">
                   <span>1Y: {formatInrCurrency(item.year_1_inr)}</span>
                   <span>3Y: {formatInrCurrency(item.year_3_inr)}</span>
                   <span>5Y: {formatInrCurrency(item.year_5_inr)}</span>
                 </div>
-                <p className="text-[11px] text-[#BAC3CD]">
+                <p className="text-[11px] text-[#526071]">
                   {isExcludedLine && baseItem
                     ? `Personal estimate excludes ${formatInrCurrency(baseItem.year_3_inr)} (saved base intact).`
                     : item.note}
@@ -299,16 +301,16 @@ export function CostsPanel({
       {effective.assumptions.length > 0 && (
         <div className="jv-box space-y-2">
           <h2 className="jv-meta">Assumptions</h2>
-          <dl className="divide-y divide-[#44474A] text-[12px]">
+          <dl className="divide-y divide-[#E6EBF2] text-[12px]">
             {effective.assumptions.map((a, idx) => (
               <div key={`${a.key}-${idx}`} className="py-2 space-y-0.5">
                 <dt className="flex items-baseline justify-between gap-2">
-                  <span className="text-[#BAC3CD]">{a.key}</span>
-                  <span className="font-medium text-[#F4F6F8] text-right">
+                  <span className="text-[#526071]">{a.key}</span>
+                  <span className="font-semibold text-[#111827] text-right">
                     {a.value}
                   </span>
                 </dt>
-                <dd className="text-[11px] text-[#BAC3CD]/85">{a.note}</dd>
+                <dd className="text-[11px] text-[#526071]">{a.note}</dd>
               </div>
             ))}
           </dl>

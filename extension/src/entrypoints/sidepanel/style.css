@@ -1,21 +1,22 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
-  --jv-panel: #18191a;
-  --jv-tile: #242629;
-  --jv-verdict: #26282b;
-  --jv-spec: #29364b;
-  --jv-steel: #3a5268;
-  --jv-cost: #0d1726;
-  --jv-ice: #9bc3dd;
-  --jv-blue: #67a3d4;
-  --jv-text: #f4f6f8;
-  --jv-muted: #bac3cd;
-  --jv-border: #343638;
-  --jv-border-nav: #35393c;
-  --jv-border-footer: #36393e;
-  --jv-border-row: #44474a;
+  color-scheme: light;
+  --jv-panel: #f6f7f9;
+  --jv-tile: #ffffff;
+  --jv-verdict: #ffffff;
+  --jv-spec: #0d2b4e;
+  --jv-steel: #557396;
+  --jv-cost: #131a24;
+  --jv-accent: #e86f12;
+  --jv-accent-hover: #cf5e0a;
+  --jv-navy: #0d2b4e;
+  --jv-text: #111827;
+  --jv-muted: #526071;
+  --jv-border: #dfe4ec;
+  --jv-border-nav: #d8dfe9;
+  --jv-border-footer: #d8dfe9;
+  --jv-border-row: #e6ebf2;
 }
 
 @layer base {
@@ -43,23 +44,9 @@
   a:focus-visible,
   summary:focus-visible,
   input:focus-visible {
-    outline: 2px solid var(--jv-blue);
+    outline: 2px solid var(--jv-accent);
     outline-offset: 2px;
   }
-}
-
-.jv-logo-mark {
-  display: inline-block;
-  width: 22px;
-  height: 23px;
-  flex-shrink: 0;
-  border-radius: 5px;
-  background: repeating-linear-gradient(
-    110deg,
-    var(--jv-ice) 0 4px,
-    transparent 4px 7px
-  );
-  transform: skew(-8deg);
 }
 
 .jv-meta {
@@ -84,43 +71,40 @@
 .jv-tile {
   min-width: 0;
   border-radius: 11px;
-  padding: 16px;
+  padding: 15px;
 }
 
 .jv-box {
   border-radius: 11px;
   background: var(--jv-tile);
-  padding: 16px;
+  border: 1px solid var(--jv-border);
+  padding: 15px;
 }
 
 .jv-product-title {
-  font-size: 26px;
-  line-height: 1.1;
-  letter-spacing: -0.055em;
-  font-weight: 550;
+  font-size: 20px;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-weight: 600;
 }
 
 .jv-finding-title {
-  font-size: 22px;
-  line-height: 1.08;
-  letter-spacing: -0.044em;
-  font-weight: 520;
+  font-size: 20px;
+  line-height: 1.1;
+  letter-spacing: -0.038em;
+  font-weight: 600;
 }
 
 .jv-hero-figure {
-  font-size: 27px;
+  font-size: 25px;
   line-height: 1.1;
-  letter-spacing: -0.055em;
-  font-weight: 500;
+  letter-spacing: -0.045em;
+  font-weight: 600;
 }
 
 .jv-art-stage {
-  background: radial-gradient(
-    ellipse at 25% 0%,
-    #d0e1eb,
-    #84a1b6 48%,
-    #425771 85%
-  );
+  background: linear-gradient(135deg, #e6edf5, #c7d4e3);
+  border: 1px solid #d3dce8;
 }
 
 @media (max-width: 350px) {
@@ -130,14 +114,11 @@
   .jv-box {
     padding: 13px;
   }
-  .jv-product-title {
-    font-size: 22px;
-  }
   .jv-finding-title {
-    font-size: 19px;
+    font-size: 18px;
   }
   .jv-hero-figure {
-    font-size: 23px;
+    font-size: 22px;
   }
 }
 

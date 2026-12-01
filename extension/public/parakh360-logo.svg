@@ -1,23 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
     <linearGradient id="pTop" x1="26" y1="16" x2="88" y2="52" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#9BC3DD"/>
-      <stop offset="55%" stop-color="#67A3D4"/>
-      <stop offset="100%" stop-color="#3A5268"/>
+      <stop offset="0%" stop-color="#1E88E5"/>
+      <stop offset="55%" stop-color="#0D47A1"/>
+      <stop offset="100%" stop-color="#0A2540"/>
     </linearGradient>
     <linearGradient id="pBody" x1="28" y1="36" x2="96" y2="112" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5B95C6"/>
-      <stop offset="55%" stop-color="#354B63"/>
-      <stop offset="100%" stop-color="#223044"/>
+      <stop offset="0%" stop-color="#0E52A8"/>
+      <stop offset="55%" stop-color="#0D2B4E"/>
+      <stop offset="100%" stop-color="#071A33"/>
     </linearGradient>
     <linearGradient id="orbit" x1="12" y1="92" x2="116" y2="30" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#67A3D4"/>
-      <stop offset="55%" stop-color="#9BC3DD"/>
-      <stop offset="100%" stop-color="#DAEBF6"/>
+      <stop offset="0%" stop-color="#E86F12"/>
+      <stop offset="55%" stop-color="#F58A1F"/>
+      <stop offset="100%" stop-color="#FF9F2E"/>
     </linearGradient>
     <linearGradient id="bag" x1="58" y1="56" x2="84" y2="82" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#C8E5F7"/>
-      <stop offset="100%" stop-color="#67A3D4"/>
+      <stop offset="0%" stop-color="#FF9A26"/>
+      <stop offset="100%" stop-color="#E86F12"/>
     </linearGradient>
   </defs>
 
@@ -33,7 +33,7 @@
     fill="url(#pTop)"
   />
 
-  <!-- Seamless 360 orbital swoosh wrapping around P -->
+  <!-- Seamless 360 orbital swoosh in Parakh Saffron -->
   <path
     d="M29 73 C10 83 12 97 35 98 C58 99 95 85 110 62 C117 51 113 38 99 34"
     stroke="url(#orbit)"
@@ -41,10 +41,10 @@
     stroke-linecap="round"
     fill="none"
   />
-  <!-- Clean tangent arrowhead pointing inward-left along upper orbit -->
+  <!-- Clean tangent arrowhead -->
   <path
     d="M89 32 L106 25.5 L103 42.5 Z"
-    fill="#CFE6F5"
+    fill="#F58A1F"
   />
 
   <!-- Magnifying glass handle -->
@@ -53,8 +53,8 @@
     y1="82"
     x2="102"
     y2="98"
-    stroke="#F4F6F8"
-    stroke-width="11"
+    stroke="#FFFFFF"
+    stroke-width="11.5"
     stroke-linecap="round"
   />
   <line
@@ -62,8 +62,8 @@
     y1="82"
     x2="102"
     y2="98"
-    stroke="#29364B"
-    stroke-width="6.5"
+    stroke="#0D2B4E"
+    stroke-width="7.2"
     stroke-linecap="round"
   />
 
@@ -71,25 +71,24 @@
   <circle
     cx="71"
     cy="65"
-    r="25"
-    fill="#0D1726"
-    stroke="#F4F6F8"
-    stroke-width="5.5"
+    r="26"
+    fill="#FFFFFF"
+    stroke="#FFFFFF"
+    stroke-width="3"
   />
   <circle
     cx="71"
     cy="65"
-    r="22.3"
-    fill="none"
-    stroke="#9BC3DD"
-    stroke-width="1.5"
-    opacity="0.7"
+    r="23.5"
+    fill="#FFFFFF"
+    stroke="#0D2B4E"
+    stroke-width="5"
   />
 
   <!-- Shopping bag handle inside lens -->
   <path
     d="M65 57.5 C65 51.8 77 51.8 77 57.5"
-    stroke="#F4F6F8"
+    stroke="#0D2B4E"
     stroke-width="3.3"
     stroke-linecap="round"
     fill="none"
@@ -104,7 +103,7 @@
   <!-- Verification checkmark inside shopping bag -->
   <path
     d="M65.2 69.5 L69.7 74 L77.6 65"
-    stroke="#0D1726"
+    stroke="#FFFFFF"
     stroke-width="3.8"
     stroke-linecap="round"
     stroke-linejoin="round"
